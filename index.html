@@ -85,7 +85,7 @@
         <header class="h-16 border-b border-zinc-900 px-8 flex justify-between items-center bg-zinc-950/50 backdrop-blur sticky top-0 z-20">
             <div class="flex items-center space-x-2 text-sm text-zinc-400">
                 <i class="far fa-clock text-teal-400"></i>
-                <span id="current-date">Sexta-feira, 11 de Dezembro</span>
+                <span id="current-date">Sexta-feira, 23 de Outubro</span>
             </div>
             <div class="flex items-center space-x-4">
                 <div class="w-9 h-9 rounded-lg bg-teal-500/20 border border-teal-500/40 flex items-center justify-center text-teal-400 font-bold text-xs">PV</div>
@@ -151,7 +151,7 @@
                     <div class="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-6 space-y-2"><span class="text-xs text-zinc-500 font-mono uppercase">Sistema / Outros</span><h4 id="val-sistema" class="text-xl font-bold text-red-400">R$ 0,00</h4></div>
                     <div class="bg-zinc-900/60 border border-teal-500/30 rounded-2xl p-6 space-y-2 bg-teal-500/5"><span class="text-xs text-teal-400 font-mono uppercase font-semibold">Lucro Líquido do Bar</span><h4 id="val-lucro" class="text-xl font-bold text-teal-300">R$ 0,00</h4></div>
                 </div>
-                <div id="linked-sheets-container" class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-6 border-t border-zinc-900 pt-6"></div>
+                <div id="linked-sheets-container" class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-6 border-t border-zinc-900 pt-6"></div>
             </div>
 
             <div id="lucro-geral-container" class="hidden space-y-6">
@@ -242,22 +242,9 @@
         let folderHistory = [{ id: null, name: 'Raiz' }];
 
         window.addEventListener('DOMContentLoaded', () => {
-            updateHeaderDate();
             loadGoogleDriveSheets();
             setupDragAndDrop();
         });
-
-        function updateHeaderDate() {
-            const el = document.getElementById('current-date');
-            if (!el) return;
-            const now = new Date();
-            const formatted = now.toLocaleDateString('pt-BR', {
-                weekday: 'long',
-                day: 'numeric',
-                month: 'long'
-            });
-            el.textContent = formatted.charAt(0).toUpperCase() + formatted.slice(1);
-        }
 
         // NAVEGAÇÃO ENTRE VISTAS DO MENU LATERAL
         function navigateTo(viewId, element) {
@@ -302,7 +289,7 @@
                 const docs = await res.json();
                 list.innerHTML = '';
                 
-                if (!Array.isArray(docs) || docs.length === 0) {
+                if (docs.length === 0) {
                     list.innerHTML = '<div class="col-span-full text-center text-zinc-500 py-10">Esta pasta está vazia. Arraste ficheiros para aqui ou crie uma nova pasta.</div>';
                     return;
                 }
@@ -451,27 +438,17 @@
 
         // CARREGAMENTO DE PLANILHAS DO GOOGLE DRIVE (PAINEL PRINCIPAL)
         async function loadGoogleDriveSheets() {
-            const statusEl = document.getElementById('upload-status');
             try {
                 const res = await fetch('/api/sheets');
-                const data = await res.json();
-
-                if (!res.ok || data.error) {
-                    if (statusEl) {
-                        statusEl.textContent = `Erro API: ${data.error || res.statusText}`;
-                        statusEl.className = "text-xs font-mono text-red-400 bg-red-500/10 border border-red-500/20 px-3 py-1.5 rounded-lg";
-                    }
-                    return;
-                }
-
-                const files = Array.isArray(data) ? data : [];
-                globalDriveFiles = files;
+                const files = await res.json();
+                globalDriveFiles = files || [];
                 
                 const container = document.getElementById('event-cards-container');
+                const statusEl = document.getElementById('upload-status');
                 if(!container) return;
                 container.innerHTML = '';
                 
-                if (files.length > 0) {
+                if (files && files.length > 0) {
                     files.sort((a, b) => {
                         if (a.name.toUpperCase().includes('LUCRO BAR GERAL')) return -1;
                         if (b.name.toUpperCase().includes('LUCRO BAR GERAL')) return 1;
@@ -498,51 +475,32 @@
                         card.addEventListener('click', () => isPriority ? fetchSheetSummary(file) : fetchEventPairSummary(file.name));
                         container.appendChild(card);
                     });
-                } else if (statusEl) {
-                    statusEl.textContent = "Nenhuma planilha encontrada no Drive.";
                 }
-            } catch (error) {
-                console.error(error);
-                if (statusEl) statusEl.textContent = "Falha de conexão com o servidor.";
-            }
+            } catch (error) { console.error(error); }
         }
 
         async function fetchEventPairSummary(rawEventName) {
             document.querySelectorAll('.view-content').forEach(view => view.classList.add('hidden'));
             document.getElementById('detail-view').classList.remove('hidden');
 
-            const cleanName = rawEventName
-                .replace(/^BAR\s*-\s*/i, '')
-                .replace(/\s*-\s*STRATUS$/i, '')
-                .replace(/\s*-\s*EXTRATOS?$/i, '')
-                .trim();
-
+            const cleanName = rawEventName.replace(/^BAR\s*-\s*/i, '').replace(/-\s*EXTRATOS/i, '').trim();
             document.getElementById('page-event-title').textContent = cleanName;
 
-            const normalizedTarget = cleanName.toUpperCase();
-
-            const matchedFiles = globalDriveFiles.filter(f => {
-                const nameUpper = f.name.toUpperCase();
-                return nameUpper.includes(normalizedTarget) && !nameUpper.includes('LUCRO BAR GERAL');
-            });
-
-            const barSheet = matchedFiles.find(f => /^BAR\s*-\s*/i.test(f.name.trim()));
-            const stratusInternalSheet = matchedFiles.find(f => /\s*-\s*STRATUS$/i.test(f.name.trim()));
-            const extratoSheet = matchedFiles.find(f => /EXTRATO/i.test(f.name));
-
-            const primarySheet = barSheet || stratusInternalSheet || matchedFiles[0];
+            const matchedFiles = globalDriveFiles.filter(f => f.name.toUpperCase().includes(cleanName.toUpperCase()));
+            const barSheet = matchedFiles.find(f => f.name.toUpperCase().startsWith("BAR -")) || matchedFiles[0];
+            const extratoSheet = matchedFiles.find(f => f.name.toUpperCase().includes("EXTRATO"));
 
             document.getElementById('lucro-geral-container').classList.add('hidden');
             document.getElementById('single-event-container').classList.remove('hidden');
 
-            if (primarySheet) {
+            if (barSheet) {
                 try {
-                    const response = await fetch(`/api/sheet/${primarySheet.id}/summary`);
+                    const response = await fetch(`/api/sheet/${barSheet.id}/summary`);
                     const summary = await response.json();
                     const repassCard = document.getElementById('repass-card');
 
                     if (summary.isClientRepass === false) { 
-                        repassCard.className = "bg-gradient-to-r from-amber-950/60 to-zinc-900 border border-amber-500/40 rounded-2xl p-6 shadow-2xl flex flex-col md:flex-row justify-between items-center gap-6";
+                        repassCard.className = "bg-gradient-to-r from-amber-950/60 to-zinc-900 border border-amber-500/40 rounded-2xl p-6 shadow-2xl flex items-center gap-6";
                         document.getElementById('repass-title').textContent = "Lucro Final (Operação Stratus)";
                         document.getElementById('repass-title').className = "text-xl font-bold text-amber-400";
                         document.getElementById('repass-desc').textContent = "Montante líquido apurado referente à operação própria da Stratus.";
@@ -552,7 +510,7 @@
                         document.getElementById('label-insumos').textContent = "Gastos c/ Insumos";
                         document.getElementById('label-operacional').textContent = "Gastos Operacionais";
                     } else { 
-                        repassCard.className = "bg-gradient-to-r from-teal-950/60 to-zinc-900 border border-teal-500/40 rounded-2xl p-6 shadow-2xl flex flex-col md:flex-row justify-between items-center gap-6";
+                        repassCard.className = "bg-gradient-to-r from-teal-950/60 to-zinc-900 border border-teal-500/40 rounded-2xl p-6 shadow-2xl flex items-center gap-6";
                         document.getElementById('repass-title').textContent = "Valor a Ser Repassado ao Cliente";
                         document.getElementById('repass-title').className = "text-xl font-bold text-white";
                         document.getElementById('repass-desc').textContent = "Montante líquido apurado destinado ao acerto com a produção do evento.";
@@ -569,36 +527,20 @@
                     document.getElementById('val-operacional').textContent = summary.operacional;
                     document.getElementById('val-sistema').textContent = summary.sistema;
                     document.getElementById('val-lucro').textContent = summary.lucroLiquido;
-                } catch (err) {
-                    console.error("Erro ao carregar resumo da planilha:", err);
-                }
+                } catch (err) {}
             }
-            renderLinkedSheetsSection(barSheet, stratusInternalSheet, extratoSheet);
+            renderLinkedSheetsSection(barSheet, extratoSheet);
         }
 
-        function renderLinkedSheetsSection(barSheet, stratusInternalSheet, extratoSheet) {
+        function renderLinkedSheetsSection(barSheet, extratoSheet) {
             const container = document.getElementById('linked-sheets-container');
-            container.className = "grid grid-cols-1 md:grid-cols-3 gap-4 mt-6 border-t border-zinc-900 pt-6";
             container.innerHTML = `
                 <div class="bg-zinc-900/80 border ${barSheet ? 'border-teal-500/50' : 'border-zinc-800'} p-4 rounded-xl flex justify-between items-center">
-                    <div>
-                        <span class="text-[10px] font-mono text-teal-400 uppercase">Planilha Cliente (Bar)</span>
-                        <h4 class="text-sm font-bold text-white">${barSheet ? barSheet.name : 'Não encontrada'}</h4>
-                    </div>
+                    <div><span class="text-[10px] font-mono text-teal-400 uppercase">Planilha de Operação (Bar)</span><h4 class="text-sm font-bold text-white">${barSheet ? barSheet.name : 'Não encontrada'}</h4></div>
                     ${barSheet ? `<a href="https://docs.google.com/spreadsheets/d/${barSheet.id}/edit" target="_blank" class="px-3 py-1.5 bg-teal-500/10 text-teal-400 text-xs font-mono rounded-lg border border-teal-500/30 hover:bg-teal-500/20"><i class="fas fa-external-link-alt mr-1"></i> Abrir</a>` : ''}
                 </div>
-                <div class="bg-zinc-900/80 border ${stratusInternalSheet ? 'border-purple-500/50' : 'border-zinc-800'} p-4 rounded-xl flex justify-between items-center">
-                    <div>
-                        <span class="text-[10px] font-mono text-purple-400 uppercase">Controle Interno (Stratus)</span>
-                        <h4 class="text-sm font-bold text-white">${stratusInternalSheet ? stratusInternalSheet.name : 'Não encontrada'}</h4>
-                    </div>
-                    ${stratusInternalSheet ? `<a href="https://docs.google.com/spreadsheets/d/${stratusInternalSheet.id}/edit" target="_blank" class="px-3 py-1.5 bg-purple-500/10 text-purple-400 text-xs font-mono rounded-lg border border-purple-500/30 hover:bg-purple-500/20"><i class="fas fa-external-link-alt mr-1"></i> Abrir</a>` : ''}
-                </div>
                 <div class="bg-zinc-900/80 border ${extratoSheet ? 'border-amber-500/50' : 'border-zinc-800'} p-4 rounded-xl flex justify-between items-center">
-                    <div>
-                        <span class="text-[10px] font-mono text-amber-400 uppercase">Planilha de Extrato / Vendas</span>
-                        <h4 class="text-sm font-bold text-white">${extratoSheet ? extratoSheet.name : 'Sem Extrato Vinculado'}</h4>
-                    </div>
+                    <div><span class="text-[10px] font-mono text-amber-400 uppercase">Planilha de Extrato / Vendas</span><h4 class="text-sm font-bold text-white">${extratoSheet ? extratoSheet.name : 'Sem Extrato Vinculado'}</h4></div>
                     ${extratoSheet ? `<a href="https://docs.google.com/spreadsheets/d/${extratoSheet.id}/edit" target="_blank" class="px-3 py-1.5 bg-amber-500/10 text-amber-400 text-xs font-mono rounded-lg border border-amber-500/30 hover:bg-amber-500/20"><i class="fas fa-external-link-alt mr-1"></i> Abrir</a>` : ''}
                 </div>
             `;
@@ -620,7 +562,7 @@
                 tbody.innerHTML = '';
 
                 const groupedByMonth = {};
-                (summary.events || []).forEach(ev => {
+                summary.events.forEach(ev => {
                     const m = ev.month || "OUTROS";
                     if (!groupedByMonth[m]) groupedByMonth[m] = [];
                     groupedByMonth[m].push(ev);
@@ -651,9 +593,7 @@
                         tbody.appendChild(tr);
                     });
                 });
-            } catch (error) {
-                console.error(error);
-            }
+            } catch (error) {}
         }
 
         function askAI() {
