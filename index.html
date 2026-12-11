@@ -479,23 +479,41 @@
             } catch (error) { console.error(error); }
         }
 
-        async function fetchEventPairSummary(rawEventName) {
+async function fetchEventPairSummary(rawEventName) {
             document.querySelectorAll('.view-content').forEach(view => view.classList.add('hidden'));
             document.getElementById('detail-view').classList.remove('hidden');
 
-            const cleanName = rawEventName.replace(/^BAR\s*-\s*/i, '').replace(/-\s*EXTRATOS/i, '').trim();
+            // Limpa prefixos e sufixos conhecidos para isolar o nome base do evento (ex: "Animals")
+            const cleanName = rawEventName
+                .replace(/^BAR\s*-\s*/i, '')
+                .replace(/\s*-\s*STRATUS$/i, '')
+                .replace(/\s*-\s*EXTRATOS?$/i, '')
+                .trim();
+
             document.getElementById('page-event-title').textContent = cleanName;
 
-            const matchedFiles = globalDriveFiles.filter(f => f.name.toUpperCase().includes(cleanName.toUpperCase()));
-            const barSheet = matchedFiles.find(f => f.name.toUpperCase().startsWith("BAR -")) || matchedFiles[0];
-            const extratoSheet = matchedFiles.find(f => f.name.toUpperCase().includes("EXTRATO"));
+            const normalizedTarget = cleanName.toUpperCase();
+
+            // Filtra apenas planilhas do evento específico
+            const matchedFiles = globalDriveFiles.filter(f => {
+                const nameUpper = f.name.toUpperCase();
+                return nameUpper.includes(normalizedTarget) && !nameUpper.includes('LUCRO BAR GERAL');
+            });
+
+            // Separação exata dos 3 tipos de planilha da operação Stratus
+            const barSheet = matchedFiles.find(f => /^BAR\s*-\s*/i.test(f.name.trim()));
+            const stratusInternalSheet = matchedFiles.find(f => /\s*-\s*STRATUS$/i.test(f.name.trim()));
+            const extratoSheet = matchedFiles.find(f => /EXTRATO/i.test(f.name));
+
+            // Prioriza sempre a planilha "Bar - [Evento]" para o fechamento principal; só usa a interna se não houver "Bar -"
+            const primarySheet = barSheet || stratusInternalSheet || matchedFiles[0];
 
             document.getElementById('lucro-geral-container').classList.add('hidden');
             document.getElementById('single-event-container').classList.remove('hidden');
 
-            if (barSheet) {
+            if (primarySheet) {
                 try {
-                    const response = await fetch(`/api/sheet/${barSheet.id}/summary`);
+                    const response = await fetch(`/api/sheet/${primarySheet.id}/summary`);
                     const summary = await response.json();
                     const repassCard = document.getElementById('repass-card');
 
@@ -527,24 +545,41 @@
                     document.getElementById('val-operacional').textContent = summary.operacional;
                     document.getElementById('val-sistema').textContent = summary.sistema;
                     document.getElementById('val-lucro').textContent = summary.lucroLiquido;
-                } catch (err) {}
+                } catch (err) {
+                    console.error("Erro ao carregar resumo da planilha:", err);
+                }
             }
-            renderLinkedSheetsSection(barSheet, extratoSheet);
+            renderLinkedSheetsSection(barSheet, stratusInternalSheet, extratoSheet);
         }
 
-        function renderLinkedSheetsSection(barSheet, extratoSheet) {
+        function renderLinkedSheetsSection(barSheet, stratusInternalSheet, extratoSheet) {
             const container = document.getElementById('linked-sheets-container');
+            container.className = "grid grid-cols-1 md:grid-cols-3 gap-4 mt-6 border-t border-zinc-900 pt-6";
             container.innerHTML = `
                 <div class="bg-zinc-900/80 border ${barSheet ? 'border-teal-500/50' : 'border-zinc-800'} p-4 rounded-xl flex justify-between items-center">
-                    <div><span class="text-[10px] font-mono text-teal-400 uppercase">Planilha de Operação (Bar)</span><h4 class="text-sm font-bold text-white">${barSheet ? barSheet.name : 'Não encontrada'}</h4></div>
+                    <div>
+                        <span class="text-[10px] font-mono text-teal-400 uppercase">Planilha Cliente (Bar)</span>
+                        <h4 class="text-sm font-bold text-white">${barSheet ? barSheet.name : 'Não encontrada'}</h4>
+                    </div>
                     ${barSheet ? `<a href="https://docs.google.com/spreadsheets/d/${barSheet.id}/edit" target="_blank" class="px-3 py-1.5 bg-teal-500/10 text-teal-400 text-xs font-mono rounded-lg border border-teal-500/30 hover:bg-teal-500/20"><i class="fas fa-external-link-alt mr-1"></i> Abrir</a>` : ''}
                 </div>
+                <div class="bg-zinc-900/80 border ${stratusInternalSheet ? 'border-purple-500/50' : 'border-zinc-800'} p-4 rounded-xl flex justify-between items-center">
+                    <div>
+                        <span class="text-[10px] font-mono text-purple-400 uppercase">Controle Interno (Stratus)</span>
+                        <h4 class="text-sm font-bold text-white">${stratusInternalSheet ? stratusInternalSheet.name : 'Não encontrada'}</h4>
+                    </div>
+                    ${stratusInternalSheet ? `<a href="https://docs.google.com/spreadsheets/d/${stratusInternalSheet.id}/edit" target="_blank" class="px-3 py-1.5 bg-purple-500/10 text-purple-400 text-xs font-mono rounded-lg border border-purple-500/30 hover:bg-purple-500/20"><i class="fas fa-external-link-alt mr-1"></i> Abrir</a>` : ''}
+                </div>
                 <div class="bg-zinc-900/80 border ${extratoSheet ? 'border-amber-500/50' : 'border-zinc-800'} p-4 rounded-xl flex justify-between items-center">
-                    <div><span class="text-[10px] font-mono text-amber-400 uppercase">Planilha de Extrato / Vendas</span><h4 class="text-sm font-bold text-white">${extratoSheet ? extratoSheet.name : 'Sem Extrato Vinculado'}</h4></div>
+                    <div>
+                        <span class="text-[10px] font-mono text-amber-400 uppercase">Planilha de Extrato / Vendas</span>
+                        <h4 class="text-sm font-bold text-white">${extratoSheet ? extratoSheet.name : 'Sem Extrato Vinculado'}</h4>
+                    </div>
                     ${extratoSheet ? `<a href="https://docs.google.com/spreadsheets/d/${extratoSheet.id}/edit" target="_blank" class="px-3 py-1.5 bg-amber-500/10 text-amber-400 text-xs font-mono rounded-lg border border-amber-500/30 hover:bg-amber-500/20"><i class="fas fa-external-link-alt mr-1"></i> Abrir</a>` : ''}
                 </div>
             `;
         }
+
 
         async function fetchSheetSummary(file) {
             document.querySelectorAll('.view-content').forEach(view => view.classList.add('hidden'));
