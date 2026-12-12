@@ -101,6 +101,13 @@
         <div id="master-cards" class="grid grid-cols-1 gap-4"></div>
       </div>
 
+      <div class="space-y-4">
+        <h3 class="text-sm font-bold text-emerald-400 uppercase tracking-widest flex items-center"><i class="fas fa-chart-line mr-2"></i>Fechamento para os sócios</h3>
+        <div onclick="openWeekend()" class="bg-emerald-950/20 border border-emerald-500/30 hover:border-emerald-500/60 hover:bg-emerald-500/10 transition-all rounded-2xl p-5 cursor-pointer flex justify-between items-center">
+          <div><h4 class="text-base font-bold text-emerald-400">Fim de semana: bebidas, estoque e itens variados</h4><p class="text-[11px] text-emerald-500/70 mt-1">Cruza COMPRA × ESTOQUE × eventos e gera o relatório para apresentar</p></div><i class="fas fa-arrow-right text-emerald-400 text-lg"></i>
+        </div>
+      </div>
+
       <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div class="space-y-4">
           <div class="flex items-center space-x-3 pb-2 border-b border-zinc-800">
@@ -394,6 +401,279 @@ async function apiBest(id) {
     if (ok(x)) return x;
   }
   return first;
+}
+
+/* ---------- FECHAMENTO DO FIM DE SEMANA (BEBIDAS x ESTOQUE x ITENS VARIADOS) ---------- */
+const wkNm = (s) => String(s ?? '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+const wkSpin = '<div class="flex justify-center p-10"><i class="fas fa-spinner fa-spin text-teal-400 text-3xl"></i></div>';
+let wk = null;
+
+// Lê "04/12/26", "08/12/2026" ou "05/12" dentro de qualquer texto
+function wkData(s, anoPadrao) {
+  const m = String(s ?? '').match(/(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/);
+  if (!m) return null;
+  let a = m[3] ? parseInt(m[3], 10) : (anoPadrao || new Date().getFullYear());
+  if (a < 100) a += 2000;
+  const d = new Date(a, parseInt(m[2], 10) - 1, parseInt(m[1], 10));
+  return isNaN(d.getTime()) ? null : d;
+}
+
+// Quebra a grade em blocos (CBV BEBIDAS, KELDER, ITENS VARIADOS...) e calcula custo, retorno e lucro de cada um
+function wkSecoes(grade) {
+  const secs = [];
+  let cur = null;
+  (grade || []).forEach((row) => {
+    const r = (row || []).map((c) => String(c ?? '').trim());
+    const ne = r.filter(Boolean);
+    if (!ne.length) return;
+    const up = ne.map((x) => x.toUpperCase());
+    if (ne.length === 1) { cur = { titulo: ne[0], head: null, itens: [], total: null }; secs.push(cur); return; }
+    if (!cur) return;
+    if (up.includes('ITEM') || up.includes('PRODUTO')) { cur.head = r; return; }
+    if (up[0].startsWith('TOTAL')) { cur.total = r; return; }
+    cur.itens.push(r);
+  });
+  return secs.filter((s) => s.head).map((s) => {
+    const hu = s.head.map((x) => x.toUpperCase());
+    const iIt = Math.max(hu.indexOf('ITEM'), hu.indexOf('PRODUTO'));
+    const iQtd = hu.indexOf('QTD');
+    const iCus = hu.findIndex((x) => x.includes('TOTAL CUSTO'));
+    const iRet = hu.findIndex((x) => x.startsWith('RETORNO'));
+    const itens = s.itens.filter((r) => r[iIt]).map((r) => {
+      const custo = iCus >= 0 ? parseNum(r[iCus]) : 0;
+      const retorno = iRet >= 0 ? parseNum(r[iRet]) : 0;
+      return { nome: r[iIt], qtd: iQtd >= 0 ? parseNum(r[iQtd]) : 0, custo, retorno, lucro: retorno - custo };
+    });
+    const soma = (k) => itens.reduce((a, x) => a + x[k], 0);
+    const tot = (i, k) => (s.total && i >= 0 && String(s.total[i] || '').trim() ? parseNum(s.total[i]) : soma(k));
+    const custo = tot(iCus, 'custo');
+    const retorno = tot(iRet, 'retorno');
+    const T = wkNm(s.titulo);
+    const partes = s.titulo.split(' - ');
+    return {
+      titulo: s.titulo, nome: partes[0].trim(), chave: wkNm(partes[0]), nota: partes.slice(1).join(' - ').trim(),
+      tipo: /VARIAD/.test(T) ? 'variados' : (T === 'ESTOQUE' ? 'anterior' : 'forn'),
+      itens, custo, retorno, lucro: retorno - custo,
+    };
+  });
+}
+
+const wkGrupo = (n) => {
+  const u = wkNm(n);
+  if (/SISTEMA|MAQUINA/.test(u)) return 'Sistema';
+  if (/GELO/.test(u)) return 'Gelo';
+  if (/COPO|CANUDO/.test(u)) return 'Copos e canudos';
+  if (/FRETE/.test(u)) return 'Frete';
+  return 'Outros';
+};
+
+// Cruza COMPRA x ESTOQUE x eventos
+function wkCalc(compraGrade, estGrade, eventos) {
+  const sum = (arr, k) => arr.reduce((a, x) => a + x[k], 0);
+  const comp = wkSecoes(compraGrade).filter((s) => s.tipo === 'forn');
+  const estAll = wkSecoes(estGrade);
+  const chaves = new Set(comp.map((s) => s.chave));
+  const estForn = estAll.filter((s) => s.tipo === 'forn' && chaves.has(s.chave));
+  // bloco "ESTOQUE" (sobra de compras antigas) e fornecedores que não foram comprados neste fim de semana
+  const estAnt = estAll.filter((s) => s.tipo === 'anterior' || (s.tipo === 'forn' && !chaves.has(s.chave)));
+
+  const investido = sum(comp, 'custo');
+  const fornecedores = comp.map((s) => {
+    const e = estForn.find((x) => x.chave === s.chave);
+    const sobra = e ? e.custo : 0;
+    return { nome: s.nome, nota: s.nota, investido: s.custo, sobra, sobraRet: e ? e.retorno : 0, consumido: s.custo - sobra, pct: s.custo ? (s.custo - sobra) / s.custo : 0 };
+  });
+
+  const evs = eventos.map((e) => {
+    const secs = wkSecoes(e.grade);
+    const beb = secs.filter((s) => s.tipo !== 'variados');
+    const vari = secs.filter((s) => s.tipo === 'variados');
+    return {
+      nome: e.nome, data: e.data,
+      bebCusto: sum(beb, 'custo'), bebRetorno: sum(beb, 'retorno'), bebLucro: sum(beb, 'lucro'),
+      custoCompra: sum(beb.filter((s) => s.tipo === 'forn'), 'custo'),
+      varCusto: sum(vari, 'custo'), varRetorno: sum(vari, 'retorno'), varLucro: sum(vari, 'lucro'),
+      varItens: vari.flatMap((s) => s.itens),
+    };
+  });
+
+  const mapa = {};
+  evs.forEach((e) => e.varItens.forEach((i) => {
+    const k = wkNm(i.nome);
+    const a = (mapa[k] ||= { nome: i.nome, qtd: 0, custo: 0, retorno: 0, lucro: 0 });
+    a.qtd += i.qtd; a.custo += i.custo; a.retorno += i.retorno; a.lucro += i.lucro;
+  }));
+  const varItens = Object.values(mapa).sort((a, b) => b.lucro - a.lucro);
+  const grupos = {};
+  varItens.forEach((i) => { const g = wkGrupo(i.nome); grupos[g] = (grupos[g] || 0) + i.lucro; });
+
+  const retorno = sum(evs, 'bebRetorno');
+  const sobraCompra = sum(fornecedores, 'sobra');
+  const varLucro = sum(evs, 'varLucro');
+  const saldoCaixa = retorno - investido;
+  const resultadoBeb = retorno + sobraCompra - investido;
+  const consumidoPorDif = investido - sobraCompra;
+  const custoEventosCompra = sum(evs, 'custoCompra');
+
+  return {
+    investido, fornecedores, evs, retorno, saldoCaixa, recuperado: investido ? retorno / investido : 0,
+    sobraCompra, sobraRet: sum(fornecedores, 'sobraRet'), anterior: sum(estAnt, 'custo'),
+    varItens, grupos, varLucro, varCusto: sum(evs, 'varCusto'), varRetorno: sum(evs, 'varRetorno'),
+    resultadoBeb, resultado: resultadoBeb + varLucro, caixaHoje: saldoCaixa + varLucro,
+    consumidoPorDif, custoEventosCompra, difConf: consumidoPorDif - custoEventosCompra,
+  };
+}
+
+function wkRelatorio(c) {
+  const P2 = (a, b) => (b ? ((a / b) * 100).toFixed(2).replace('.', ',') + '%' : '—');
+  const cor = (v) => (v < 0 ? 'text-red-400' : 'text-emerald-400');
+  const sinal = (v) => (v > 0 ? '+ ' : v < 0 ? '− ' : '') + R(Math.abs(v));
+  const sec = (n, titulo, sub, inner) => `<section class="mt-10"><div class="flex items-baseline gap-3 mb-1"><span class="text-teal-400 font-black text-sm tracking-widest">${n}</span><h3 class="text-lg font-bold text-white">${titulo}</h3></div>${sub ? `<p class="text-xs text-zinc-500 mb-4">${sub}</p>` : '<div class="mb-4"></div>'}${inner}</section>`;
+  const card = (l, v, cls, sub) => `<div class="bg-zinc-900/60 border border-zinc-800 rounded-xl p-5"><p class="text-[11px] text-zinc-500 mb-1">${l}</p><p class="text-xl font-bold ${cls || 'text-white'}">${v}</p>${sub ? `<p class="text-[10px] text-zinc-500 mt-1">${sub}</p>` : ''}</div>`;
+  const tab = (heads, rows, tot) => `<div class="overflow-x-auto border border-zinc-800 rounded-2xl bg-zinc-950/60"><table class="w-full text-[12px] border-collapse"><thead class="bg-zinc-900"><tr>${heads.map((h, i) => `<th class="px-4 py-3 text-[10px] uppercase tracking-wider font-bold text-teal-400 ${i ? 'text-right' : 'text-left'}">${h}</th>`).join('')}</tr></thead><tbody class="divide-y divide-zinc-800/60">${rows.map((r) => `<tr>${r.map((x, i) => `<td class="px-4 py-2.5 whitespace-nowrap ${i ? 'text-right font-mono text-zinc-300' : 'text-zinc-200'}">${x}</td>`).join('')}</tr>`).join('')}${tot ? `<tr class="bg-zinc-900/80 font-bold">${tot.map((x, i) => `<td class="px-4 py-3 whitespace-nowrap ${i ? 'text-right font-mono text-white' : 'text-white'}">${x}</td>`).join('')}</tr>` : ''}</tbody></table></div>`;
+  const chip = (t) => ` <span class="ml-2 text-[9px] uppercase tracking-wider px-2 py-0.5 rounded-full border border-amber-500/40 text-amber-400">${esc(t)}</span>`;
+  const sum = (arr, k) => arr.reduce((a, x) => a + x[k], 0);
+
+  const topo = `<div class="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-zinc-800"><div class="flex items-center gap-4"><img src="${location.origin}/logo-stratus.png" alt="Stratus" class="h-10 w-auto" onerror="this.style.display='none'"><div><h2 class="text-2xl font-bold text-white">Fechamento do fim de semana</h2><p class="text-xs text-zinc-400">Bebidas e itens variados · ${esc(c.periodo || '')}</p></div></div><p class="text-[11px] text-zinc-500 md:text-right">${esc(c.eventosTxt || '')}</p></div>`;
+
+  const hero = `<div class="mt-8 rounded-3xl border border-emerald-500/30 bg-gradient-to-br from-emerald-950/40 to-zinc-900/60 p-8 text-center"><p class="text-[11px] uppercase tracking-[0.25em] text-emerald-400/80 mb-2">Resultado do fim de semana</p><p class="text-5xl font-black ${cor(c.resultado)}">${R(c.resultado)}</p><p class="text-xs text-zinc-400 mt-3">Bebidas (retorno − investido + estoque que sobrou, a custo) + lucro dos itens variados</p><div class="mt-5 flex flex-wrap justify-center gap-3 text-[11px]"><span class="px-3 py-1.5 rounded-full border border-zinc-700 text-zinc-300">Em caixa hoje, sem contar o estoque: <b class="${cor(c.caixaHoje)}">${R(c.caixaHoje)}</b></span><span class="px-3 py-1.5 rounded-full border border-zinc-700 text-zinc-300">Estoque ainda a vender: <b class="text-white">${R(c.sobraRet)}</b></span></div></div>`;
+
+  const barra = `<div class="mt-4"><div class="flex justify-between text-[11px] mb-1"><span class="text-zinc-400">Investimento recuperado nos eventos</span><span class="font-mono text-zinc-300">${P2(c.retorno, c.investido)}</span></div><div class="h-2 bg-zinc-800 rounded"><div class="h-full rounded bg-teal-400" style="width:${Math.max(0, Math.min(100, c.recuperado * 100))}%"></div></div></div>`;
+
+  const s1 = sec('01', 'Bebidas: investido x retorno', 'Compra do fim de semana contra o que as bebidas devolveram nos eventos.',
+    `<div class="grid grid-cols-2 md:grid-cols-4 gap-4">${card('Investido em bebidas', R(c.investido))}${card('Retorno dos eventos', R(c.retorno), 'text-teal-400')}${card('Saldo de caixa', R(c.saldoCaixa), cor(c.saldoCaixa), 'Antes de contar o estoque')}${card('Recuperado', P2(c.retorno, c.investido), 'text-amber-400')}</div>${barra}<div class="mt-6">${tab(['Evento', 'Data', 'Retorno de bebidas', 'Custo', 'Lucro'], c.evs.map((e) => [esc(e.nome), esc(e.data || '—'), R(e.bebRetorno), R(e.bebCusto), `<span class="${cor(e.bebLucro)}">${R(e.bebLucro)}</span>`]), ['Total', '', R(c.retorno), R(sum(c.evs, 'bebCusto')), R(sum(c.evs, 'bebLucro'))])}</div>`);
+
+  const s2 = sec('02', 'Estoque que sobrou', 'Bebida já paga que não foi consumida. Ainda vale dinheiro, mas está parada.',
+    `<div class="grid grid-cols-2 md:grid-cols-4 gap-4">${card('Sobrou desta compra (custo)', R(c.sobraCompra), 'text-white', P2(c.sobraCompra, c.investido) + ' do investido')}${card('Potencial de retorno', R(c.sobraRet), 'text-emerald-400', 'Se vender a preço de tabela')}${card('Já consumido', R(c.consumidoPorDif), 'text-white', 'Compra − sobra')}${card('Estoque de compras antigas', R(c.anterior), 'text-zinc-400', 'Fora do resultado')}</div><div class="mt-6">${tab(['Fornecedor', 'Investido', 'Sobrou (custo)', 'Consumido', '% consumido'], c.fornecedores.map((f) => [esc(f.nome) + (f.nota ? chip(f.nota) : ''), R(f.investido), R(f.sobra), R(f.consumido), P2(f.consumido, f.investido)]), ['Total', R(c.investido), R(c.sobraCompra), R(c.consumidoPorDif), P2(c.consumidoPorDif, c.investido)])}</div>`);
+
+  const gcards = Object.entries(c.grupos).sort((a, b) => b[1] - a[1]).map(([g, v]) => card(esc(g), R(v), cor(v))).join('');
+  const s3 = sec('03', 'Itens variados: onde o lucro é certo', 'Sistema, gelo, copos, frete e outros. Somados todos os eventos selecionados.',
+    `<div class="grid grid-cols-2 md:grid-cols-3 gap-4 mb-6">${card('Lucro de itens variados', R(c.varLucro), 'text-emerald-400', `Retorno ${R(c.varRetorno)} · custo ${R(c.varCusto)}`)}${gcards}</div>${tab(['Item', 'Qtd', 'Custo', 'Retorno', 'Lucro'], c.varItens.map((i) => [esc(i.nome), String(i.qtd), R(i.custo), R(i.retorno), `<span class="${cor(i.lucro)}">${R(i.lucro)}</span>`]), ['Total', '', R(c.varCusto), R(c.varRetorno), R(c.varLucro)])}`);
+
+  const s4 = sec('04', 'Como chegamos ao resultado', '',
+    tab(['Etapa', 'Valor'], [
+      ['Retorno de bebidas dos eventos', sinal(c.retorno)],
+      ['Investido em bebidas', sinal(-c.investido)],
+      ['<b>Saldo de caixa de bebidas</b>', `<b class="${cor(c.saldoCaixa)}">${sinal(c.saldoCaixa)}</b>`],
+      ['Estoque que sobrou (a custo)', sinal(c.sobraCompra)],
+      ['Lucro de itens variados', sinal(c.varLucro)],
+    ], ['Resultado do fim de semana', `<span class="${cor(c.resultado)}">${R(c.resultado)}</span>`]));
+
+  const okConf = Math.abs(c.difConf) <= c.investido * 0.02;
+  const msgConf = okConf ? 'A compra, a sobra de estoque e o consumo registrado nos eventos fecham entre si.'
+    : (c.difConf > 0 ? 'Saiu do estoque mais do que os eventos selecionados registraram. Pode haver evento faltando, perda ou contagem de estoque a menor.'
+      : 'Os eventos registraram mais consumo do que a compra explica. Pode ter sido usado estoque antigo ou a contagem de estoque está a maior.');
+  const s5 = sec('05', 'Conferência dos dados', 'Verificação interna: compra − estoque deveria ser igual ao consumo registrado nos eventos.',
+    `<div class="bg-zinc-900/60 border ${okConf ? 'border-emerald-500/30' : 'border-amber-500/40'} rounded-xl p-5 text-[12px] text-zinc-300 space-y-2"><div class="flex justify-between"><span>Comprado − sobrou (consumido pela compra)</span><span class="font-mono">${R(c.consumidoPorDif)}</span></div><div class="flex justify-between"><span>Consumo registrado nos eventos (itens desta compra)</span><span class="font-mono">${R(c.custoEventosCompra)}</span></div><div class="flex justify-between border-t border-zinc-800 pt-2 font-bold"><span>Diferença</span><span class="font-mono ${okConf ? 'text-emerald-400' : 'text-amber-400'}">${R(c.difConf)}</span></div><p class="text-[11px] ${okConf ? 'text-emerald-400' : 'text-amber-400'} pt-1">${okConf ? 'Confere. ' : 'Revisar. '}${msgConf}</p></div>`);
+
+  return topo + hero + s1 + s2 + s3 + s4 + s5;
+}
+
+function wkDocumento(corpo, titulo) {
+  return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>${esc(titulo)}</title><script src="https://cdn.tailwindcss.com"><\/script><style>@page{size:A4;margin:12mm}body{background:#000;color:#e4e4e7;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}@media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}.no-print{display:none!important}section{break-inside:avoid}}</style></head><body><div class="max-w-5xl mx-auto p-6 md:p-10"><div class="no-print flex justify-end mb-6"><button onclick="window.print()" style="background:#14b8a6;color:#000;font-weight:700;padding:10px 18px;border-radius:10px;font-size:13px">Imprimir / salvar PDF</button></div>${corpo}</div></body></html>`;
+}
+
+// Acha, no Lucro Bar Geral, o evento correspondente à planilha interna (mesma regra do resumo interno)
+function matchEv(f, mst) {
+  if (!mst || !mst.evs) return null;
+  const clean = wkNm(f.name).replace(/STRATUS/g, '').replace(/INTERNO/g, '').replace(/-/g, '').trim();
+  let ev = mst.evs.find((x) => clean === wkNm(x.evento));
+  if (!ev) {
+    const m = mst.evs.filter((x) => wkNm(f.name).includes(wkNm(x.evento)));
+    if (m.length) ev = m.sort((a, b) => wkNm(b.evento).length - wkNm(a.evento).length)[0];
+  }
+  return ev || null;
+}
+
+async function openWeekend() {
+  show('event-view');
+  $('ev-title').textContent = 'Fechamento do fim de semana';
+  $('ev-title').className = 'text-2xl font-bold text-emerald-400';
+  $('ev-sub').textContent = 'Cruza COMPRA × ESTOQUE × eventos para apresentar aos sócios';
+  $('ev-body').innerHTML = wkSpin;
+  let mst = null;
+  try { mst = await getMasterData(); } catch (e) { console.error(e); }
+  const dt = (f) => wkData(f.name) || 0;
+  const compras = sheetFiles.estoque.filter((f) => /COMPRA/i.test(f.name)).sort((a, b) => dt(b) - dt(a));
+  const estoques = sheetFiles.estoque.filter((f) => /ESTOQUE/i.test(f.name) && !/COMPRA/i.test(f.name)).sort((a, b) => dt(b) - dt(a));
+  wk = { mst, compras, estoques, compra: compras[0] ? compras[0].id : null, estoque: null, evs: new Set(), ultimo: '' };
+  wkSugerir('compra');
+  $('ev-body').innerHTML = '<div id="wk-sel" class="bg-zinc-900/40 border border-zinc-800 rounded-2xl p-5 space-y-5"></div><div id="wk-out"></div>';
+  wkPintar();
+}
+
+// Sugere o ESTOQUE seguinte à compra e os eventos que caem entre a compra e a contagem
+function wkSugerir(qual) {
+  const fc = wk.compra ? fileMap[wk.compra] : null;
+  const dc = fc ? wkData(fc.name) : null;
+  if (qual === 'compra') {
+    const asc = [...wk.estoques].sort((a, b) => (wkData(a.name) || 0) - (wkData(b.name) || 0));
+    const prox = dc ? asc.find((f) => (wkData(f.name) || 0) >= dc) : null;
+    wk.estoque = (prox || wk.estoques[0] || {}).id || null;
+  }
+  const fe = wk.estoque ? fileMap[wk.estoque] : null;
+  const de = fe ? wkData(fe.name) : null;
+  wk.evs = new Set();
+  if (dc && de) {
+    sheetFiles.internal.forEach((f) => {
+      const ev = matchEv(f, wk.mst);
+      const d = ev ? wkData(ev.data, dc.getFullYear()) : null;
+      if (d && d >= dc && d <= de) wk.evs.add(f.id);
+    });
+  }
+}
+
+function wkMudar(qual, id) { wk[qual] = id; wkSugerir(qual); wkPintar(); }
+function wkToggle(id, on) { if (on) wk.evs.add(id); else wk.evs.delete(id); }
+
+function wkPintar() {
+  const opt = (arr, sel) => arr.map((f) => `<option value="${esc(f.id)}" ${f.id === sel ? 'selected' : ''}>${esc(f.name)}</option>`).join('') || '<option value="">Nenhuma planilha encontrada</option>';
+  const selCls = 'bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-teal-500 w-full mt-1';
+  const evs = sheetFiles.internal.map((f) => {
+    const ev = matchEv(f, wk.mst);
+    const d = ev && ev.data ? ` · ${esc(ev.data)}` : '';
+    return `<label class="flex items-center gap-3 bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-sm text-zinc-300 cursor-pointer hover:border-teal-500/50"><input type="checkbox" ${wk.evs.has(f.id) ? 'checked' : ''} onchange="wkToggle('${esc(f.id)}', this.checked)" class="accent-teal-500"><span>${esc(f.name)}<span class="text-zinc-500">${d}</span></span></label>`;
+  }).join('') || '<p class="text-xs text-zinc-500">Nenhuma planilha interna encontrada.</p>';
+  $('wk-sel').innerHTML = `
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <label class="text-[11px] text-zinc-500 block">Planilha de COMPRA<select onchange="wkMudar('compra', this.value)" class="${selCls}">${opt(wk.compras, wk.compra)}</select></label>
+      <label class="text-[11px] text-zinc-500 block">Planilha de ESTOQUE (contagem depois do fim de semana)<select onchange="wkMudar('estoque', this.value)" class="${selCls}">${opt(wk.estoques, wk.estoque)}</select></label>
+    </div>
+    <div><p class="text-[11px] text-zinc-500 mb-2">Eventos do fim de semana (marquei os que ficam entre a compra e a contagem; ajuste se precisar)</p><div class="grid grid-cols-1 md:grid-cols-2 gap-2">${evs}</div></div>
+    <div class="flex justify-end"><button onclick="wkGerar()" class="bg-emerald-500/15 border border-emerald-500/40 text-emerald-400 rounded-lg px-5 py-2.5 text-sm font-bold hover:bg-emerald-500/25 transition-colors"><i class="fas fa-chart-line mr-2"></i>Gerar relatório</button></div>`;
+}
+
+async function wkGerar() {
+  const out = $('wk-out');
+  if (!wk.compra || !wk.estoque) { out.innerHTML = '<p class="text-amber-400 text-sm mt-6">Escolha a planilha de COMPRA e a de ESTOQUE.</p>'; return; }
+  const ids = [...wk.evs];
+  if (!ids.length) { out.innerHTML = '<p class="text-amber-400 text-sm mt-6">Marque pelo menos um evento do fim de semana.</p>'; return; }
+  out.innerHTML = wkSpin;
+  try {
+    const [dc, de, ...dv] = await Promise.all([apiInternal(wk.compra), apiInternal(wk.estoque), ...ids.map((id) => apiInternal(id))]);
+    const falha = [dc, de, ...dv].find((x) => x.error);
+    if (falha) throw new Error(falha.error);
+    const eventos = ids.map((id, i) => {
+      const f = fileMap[id];
+      const ev = matchEv(f, wk.mst);
+      return { nome: f.name.replace(/\s*-\s*stratus\s*$/i, '').trim(), data: ev ? ev.data : '', grade: dv[i].grade || [] };
+    });
+    const c = wkCalc(dc.grade || [], de.grade || [], eventos);
+    c.periodo = `${fileMap[wk.compra].name} → ${fileMap[wk.estoque].name}`;
+    c.eventosTxt = 'Eventos: ' + eventos.map((e) => e.nome).join(' · ');
+    const corpo = wkRelatorio(c);
+    wk.ultimo = wkDocumento(corpo, 'Fechamento do fim de semana - Stratus');
+    out.innerHTML = `<div class="flex justify-end mt-6"><button onclick="wkAbrir()" class="bg-teal-500/15 border border-teal-500/40 text-teal-400 rounded-lg px-4 py-2 text-sm font-bold hover:bg-teal-500/25 transition-colors"><i class="fas fa-expand mr-2"></i>Abrir para apresentar / salvar PDF</button></div>${corpo}`;
+  } catch (e) {
+    out.innerHTML = `<p class="text-red-400 text-sm p-4 bg-red-950/20 border border-red-900/50 rounded-xl mt-6">Falha ao gerar o relatório: ${esc(e.message)}</p>`;
+  }
+}
+
+function wkAbrir() {
+  const w = window.open('', '_blank');
+  if (!w) { alert('O navegador bloqueou a nova janela. Libere pop-ups para este site e tente de novo.'); return; }
+  w.document.write(wk.ultimo);
+  w.document.close();
 }
 
 async function apiInternal(id) {
