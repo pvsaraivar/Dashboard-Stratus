@@ -126,7 +126,9 @@ app.get('/api/sheet-data', async (req, res) => {
     if (needAuth(res)) return;
 
     const meta = await sheets.spreadsheets.get({ spreadsheetId: id });
-    const abas = meta.data.sheets.map((s) => s.properties.title);
+    // Ignora abas ocultas (ex.: versões antigas da apuração) para não misturar dados
+    const visiveis = meta.data.sheets.filter((s) => !s.properties.hidden);
+    const abas = (visiveis.length ? visiveis : meta.data.sheets).map((s) => s.properties.title);
     const targetTab = tab || abas[0];
 
     const rowsRes = await sheets.spreadsheets.values.get({

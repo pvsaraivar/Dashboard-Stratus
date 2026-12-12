@@ -396,6 +396,68 @@ async function apiBest(id) {
   return first;
 }
 
+async function apiInternal(id) {
+  const first = await api(id);
+  if (first.error) return first;
+  const alvo = (first.abas || []).find((a) => /ESTOQUE|FINAL|DETALH/i.test(a));
+  return alvo && alvo !== first.tab ? await api(id, alvo) : first;
+}
+
+function internalTabs(d) {
+  if (!d.abas || d.abas.length < 2) return '';
+  return `<div class="flex flex-wrap gap-2 items-center text-[11px] mt-4 font-bold"><span class="text-zinc-500 mr-2">Aba:</span>` +
+    d.abas.map((a) => `<button onclick="openEvent(curFile, '${esc(a)}', 'internal')" class="px-4 py-1.5 rounded-lg border transition-colors ${a === d.tab ? 'border-emerald-500 text-emerald-400 bg-emerald-500/10' : 'border-zinc-800 text-zinc-400 hover:bg-zinc-900 hover:text-white'}">${esc(a)}</button>`).join('') + `</div>`;
+}
+
+// Monta um cartão por bloco da planilha (CBV BEBIDAS, APP AMBEV, ITENS VARIADOS...)
+function estoqueSectionsHtml(grade) {
+  const rows = (grade || []).map((r) => (r || []).map((c) => String(c ?? '').trim()));
+  const usadas = [];
+  rows.forEach((r) => r.forEach((c, j) => { if (c && !usadas.includes(j)) usadas.push(j); }));
+  usadas.sort((a, b) => a - b);
+
+  const secs = [];
+  let cur = null;
+  rows.forEach((r) => {
+    const ne = r.filter(Boolean);
+    if (!ne.length) return;
+    const up = ne.map((x) => x.toUpperCase());
+    if (ne.length === 1) { cur = { titulo: ne[0], head: null, itens: [], total: null }; secs.push(cur); return; }
+    if (!cur) return;
+    if (up.includes('ITEM') || up.includes('PRODUTO')) { cur.head = r; return; }
+    if (up[0].startsWith('TOTAL')) { cur.total = r; return; }
+    cur.itens.push(r);
+  });
+  if (!secs.some((s) => s.itens.length)) return cleanGridHtml(grade);
+
+  const tr = (r, trCls, tdCls) => `<tr class="${trCls}">${usadas.map((j, k) => `<td class="px-3 py-2 whitespace-nowrap ${k ? 'text-right font-mono' : ''} ${tdCls}">${esc(r[j] || '')}</td>`).join('')}</tr>`;
+
+  return secs.map((s) => {
+    if (!s.itens.length && !s.head) {
+      const t = s.titulo.toUpperCase();
+      const cls = t === 'FINAL' ? 'text-emerald-400' : t === 'INICIAL' ? 'text-amber-400' : 'text-zinc-300';
+      return `<div class="mt-8 mb-1 text-sm font-black uppercase tracking-widest ${cls}">${esc(s.titulo)}</div>`;
+    }
+    const h = s.head || [];
+    const hu = h.map((x) => x.toUpperCase());
+    const iCusto = hu.findIndex((x) => x.includes('TOTAL CUSTO'));
+    const iRet = hu.findIndex((x) => x.startsWith('RETORNO'));
+    const iLuc = hu.lastIndexOf('LUCRO');
+    const t = s.total;
+    const chip = (rot, i, cls) => (t && i >= 0 && t[i] ? `<span class="text-zinc-500">${rot} <b class="font-mono ${cls}">${esc(t[i])}</b></span>` : '');
+    const resumo = [chip('Custo', iCusto, 'text-red-400'), chip('Retorno', iRet, 'text-zinc-200'), chip('Lucro', iLuc, 'text-emerald-400')].filter(Boolean).join('<span class="text-zinc-700 mx-2">&middot;</span>');
+    const th = usadas.map((j, k) => `<th class="px-3 py-2 text-[9px] uppercase tracking-wider font-bold text-teal-400 ${k ? 'text-right' : 'text-left'}">${esc(h[j] || '')}</th>`).join('');
+    return `<div class="mt-6 bg-zinc-900/40 border border-zinc-800 rounded-2xl overflow-hidden">
+      <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-zinc-800 bg-zinc-900/70">
+        <h5 class="text-xs font-bold text-amber-400 uppercase tracking-wider">${esc(s.titulo)}</h5>
+        <div class="text-[11px]">${resumo}</div>
+      </div>
+      <div class="overflow-x-auto custom-scrollbar"><table class="w-full text-[11px] border-collapse"><thead class="bg-zinc-950"><tr>${th}</tr></thead>
+      <tbody class="divide-y divide-zinc-800/50">${s.itens.map((r) => tr(r, 'hover:bg-zinc-800/40', 'text-zinc-300')).join('')}${s.total ? tr(s.total, 'bg-zinc-900/80', 'font-bold text-white') : ''}</tbody></table></div>
+    </div>`;
+  }).join('');
+}
+
 async function getMasterData() {
   const m = files.find(x => x.name.toUpperCase().includes('LUCRO BAR GERAL'));
   if (!m) return null;
@@ -468,7 +530,7 @@ async function openEvent(f, tab, type) {
   }
 
   try {
-      const d = tab ? await api(f.id, tab) : await apiBest(f.id);
+      const d = tab ? await api(f.id, tab) : (type === 'internal' ? await apiInternal(f.id) : await apiBest(f.id));
     if (type === 'internal') {
         const mst = await getMasterData();
         $('ev-body').innerHTML = renderInternal(d, f, mst);
@@ -547,7 +609,7 @@ function renderInternal(d, f, mst) {
       }
   }
 
-  if (!ev) return `<p class="text-xs text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-xl px-4 py-3 mb-4">Atenção: não encontrei este evento na planilha LUCRO BAR GERAL.</p>` + cleanGridHtml(d.grade);
+  if (!ev) return `<p class="text-xs text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-xl px-4 py-3 mb-4">Atenção: não encontrei este evento na planilha LUCRO BAR GERAL.</p>` + internalTabs(d) + estoqueSectionsHtml(d.grade);
 
   const pos = ordenado.indexOf(ev) + 1, tot = ordenado.reduce((a, x) => a + x.lucroFinal, 0), media = tot / ordenado.length;
   const comp = [['Lucro da operação', ev.lucroBase, 1], ['Sistema 2%', ev.sistema, 1], ['Consumação', ev.consumo, 0], ['Pirulitos caixa', ev.pirulitos, 0], ['Chapéus', ev.chapeus, 0], ['Estoque', ev.estoque, 0]].filter((c) => c[1]);
@@ -572,7 +634,7 @@ function renderInternal(d, f, mst) {
     <h4 class="text-sm font-bold text-white"><i class="fas fa-table text-teal-400 mr-2"></i>Detalhamento da Operação</h4>
     <p class="text-[11px] text-zinc-500 mt-1">Comparativo de entrada (compras) e saída (consumo real).</p>
   </div>
-  ${cleanGridHtml(d.grade)}`;
+  ${internalTabs(d)}${estoqueSectionsHtml(d.grade)}`;
 }
 
 function renderEstoque(d, f) {
