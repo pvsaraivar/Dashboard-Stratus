@@ -934,7 +934,187 @@ function renderInternal(d, f, mst) {
   ${internalTabs(d)}${estoqueSectionsHtml(d.grade)}`;
 }
 
+/* ---------- ESTOQUE: PAINEL COMPLETO (busca, categorias, fornecedores, itens consolidados) ---------- */
+const INV_CATS = ['Cervejas e Beats', 'Água e refrigerantes', 'Energéticos', 'Misturas (Baly)', 'Destilados e vinhos', 'Gelo e descartáveis', 'Outros'];
+let inv = null;
+
+// A planilha não tem categoria, então ela é deduzida pelo nome do item
+function invCat(nome) {
+  const u = wkNm(nome);
+  if (/GELO|COPO|CANUDO|LUVA|BOBINA|BALDE|PAZINHA/.test(u)) return 'Gelo e descartáveis';
+  if (/BALY/.test(u)) return 'Misturas (Baly)';
+  if (/RED ?BULL|NIGHT POWER|MONSTER|ENERGETIC|\bTNT\b/.test(u)) return 'Energéticos';
+  if (/HEINEKEN|BUDWEISER|BRAHMA|SKOL|ANTARCTICA|AMSTEL|STELLA|CORONA|CERVEJA|BEATS|ORIGINAL|SPATEN|EISENBAHN|DEVASSA|LONG ?NECK/.test(u)) return 'Cervejas e Beats';
+  if (/WHISK|WHITE HORSE|CHIVAS|BALLANTINES|JACK|\bGIN\b|VODKA|\bRUM\b|BANANINHA|TEQUILA|CACHACA|LICOR|CAMPARI|APEROL|SALTON|CASILLEIRO|VINHO|ESPUMANTE|ABSOLUT|SMIRNOFF|GORDONS|ROCKS/.test(u)) return 'Destilados e vinhos';
+  if (/AGUA|COCA|SPRITE|FANTA|GUARANA|REFRI|SCHWEPPES|TONICA|SUCO|DEL VALLE|LIMONADA|PEPSI/.test(u)) return 'Água e refrigerantes';
+  return 'Outros';
+}
+
+// Junta o mesmo item que aparece em mais de um fornecedor/bloco da planilha
+function invConstruir(d) {
+  const mapa = {};
+  wkSecoes(d.grade).forEach((s) => {
+    const forn = s.tipo === 'anterior' ? 'Estoque anterior' : (s.tipo === 'variados' ? 'Itens variados' : s.nome);
+    s.itens.forEach((i) => {
+      const k = wkNm(i.nome).replace(/\s+/g, ' ');
+      const it = (mapa[k] ||= { nome: String(i.nome).trim(), cat: invCat(i.nome), locais: [] });
+      it.locais.push({ forn, nota: s.nota, qtd: i.qtd, custo: i.custo, retorno: i.retorno });
+    });
+  });
+  return Object.values(mapa);
+}
+
+const invSoma = (arr, k) => arr.reduce((t, x) => t + x[k], 0);
+
+// skip = 'cat' ou 'forn' ignora aquele filtro (usado para contar os chips)
+function invFiltrar(skip) {
+  const f = inv.f;
+  const q = wkNm(f.q);
+  const out = [];
+  inv.itens.forEach((it) => {
+    const locs = (skip === 'forn' || f.forn === 'Todos') ? it.locais : it.locais.filter((l) => l.forn === f.forn);
+    if (!locs.length) return;
+    if (skip !== 'cat' && f.cat !== 'Todas' && it.cat !== f.cat) return;
+    if (q && !wkNm(it.nome).includes(q)) return;
+    const qtd = invSoma(locs, 'qtd');
+    if (!f.zerados && !q && qtd <= 0) return;
+    out.push({ ...it, locs, qtd, custo: invSoma(locs, 'custo'), retorno: invSoma(locs, 'retorno') });
+  });
+  const ord = {
+    nome: (a, b) => a.nome.localeCompare(b.nome, 'pt-BR'),
+    qtdDesc: (a, b) => b.qtd - a.qtd,
+    qtdAsc: (a, b) => a.qtd - b.qtd,
+    capital: (a, b) => b.custo - a.custo,
+    lucro: (a, b) => (b.retorno - b.custo) - (a.retorno - a.custo),
+  }[f.ord];
+  return out.sort(ord || (() => 0));
+}
+
+function invPintar() {
+  const el = $('inv-resultado');
+  if (!el || !inv) return;
+  const f = inv.f;
+  const lista = invFiltrar(null);
+  const chip = (rot, ativo, onclick, n) => `<button onclick="${onclick}" class="px-3 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${ativo ? 'border-blue-500 text-blue-400 bg-blue-500/10' : 'border-zinc-800 text-zinc-400 hover:bg-zinc-900 hover:text-white'}">${esc(rot)} <span class="text-zinc-500 font-mono">${n}</span></button>`;
+
+  const baseCat = invFiltrar('cat');
+  const porCat = {};
+  baseCat.forEach((x) => { porCat[x.cat] = (porCat[x.cat] || 0) + 1; });
+  const baseForn = invFiltrar('forn');
+  const porForn = {};
+  baseForn.forEach((x) => { new Set(x.locais.map((l) => l.forn)).forEach((fn) => { porForn[fn] = (porForn[fn] || 0) + 1; }); });
+
+  const chipsCat = chip('Todas', f.cat === 'Todas', 'invSetCat(-1)', baseCat.length) +
+    inv.cats.map((c, i) => chip(c, f.cat === c, `invSetCat(${i})`, porCat[c] || 0)).join('');
+  const chipsForn = chip('Todos', f.forn === 'Todos', 'invSetForn(-1)', baseForn.length) +
+    inv.forns.map((fn, i) => chip(fn, f.forn === fn, `invSetForn(${i})`, porForn[fn] || 0)).join('');
+
+  const un = invSoma(lista, 'qtd');
+  const cus = invSoma(lista, 'custo');
+  const ret = invSoma(lista, 'retorno');
+
+  const linhas = lista.map((it) => {
+    const lucro = it.retorno - it.custo;
+    const locs = it.locs.map((l) => `<span class="inline-block px-2 py-0.5 rounded-full border border-zinc-700 text-[10px] text-zinc-400 mr-1 mb-1" title="${esc(l.forn)}${l.nota ? ' - ' + esc(l.nota) : ''}">${esc(l.forn)} <b class="font-mono text-zinc-200">${l.qtd}</b></span>`).join('');
+    const qCls = it.qtd <= 0 ? 'text-zinc-600' : (it.qtd <= f.crit ? 'text-amber-400' : 'text-white');
+    return `<tr class="border-b border-zinc-800/60 hover:bg-zinc-900/60"><td class="px-4 py-3 text-zinc-200 font-semibold whitespace-nowrap">${esc(it.nome)}<div class="text-[10px] text-zinc-500 font-normal">${esc(it.cat)}</div></td><td class="px-4 py-3 text-right font-mono font-bold ${qCls}">${it.qtd}</td><td class="px-4 py-3 text-right font-mono text-zinc-400 whitespace-nowrap">${it.qtd > 0 ? R(it.custo / it.qtd) : '-'}</td><td class="px-4 py-3 text-right font-mono text-red-300 whitespace-nowrap">${R(it.custo)}</td><td class="px-4 py-3 text-right font-mono text-zinc-300 whitespace-nowrap">${R(it.retorno)}</td><td class="px-4 py-3 text-right font-mono whitespace-nowrap ${lucro < 0 ? 'text-red-400' : 'text-emerald-400'}">${R(lucro)}</td><td class="px-4 py-3 min-w-[200px]">${locs}</td></tr>`;
+  }).join('');
+
+  const th = ['Item', 'Qtd', 'Custo unit. (médio)', 'Capital (custo)', 'Retorno', 'Lucro potencial', 'Onde está'].map((h, i) => `<th class="px-4 py-3 text-[10px] uppercase tracking-wider font-bold text-blue-400 ${i && i < 6 ? 'text-right' : 'text-left'}">${h}</th>`).join('');
+
+  el.innerHTML = `
+    <div class="space-y-3 mb-5">
+      <div class="flex flex-wrap gap-2 items-center"><span class="text-[11px] text-zinc-500 mr-1 w-24">Categoria</span>${chipsCat}</div>
+      <div class="flex flex-wrap gap-2 items-center"><span class="text-[11px] text-zinc-500 mr-1 w-24">Fornecedor</span>${chipsForn}</div>
+    </div>
+    <p class="text-[11px] text-zinc-500 mb-3">${lista.length} ${lista.length === 1 ? 'item' : 'itens'} &middot; <b class="text-zinc-300">${un}</b> un &middot; custo <b class="text-red-300">${R(cus)}</b> &middot; retorno <b class="text-zinc-300">${R(ret)}</b></p>
+    ${lista.length ? `<div class="overflow-x-auto border border-zinc-800 rounded-2xl bg-zinc-950/60 custom-scrollbar"><table class="w-full text-[12px] border-collapse"><thead class="bg-zinc-900"><tr>${th}</tr></thead><tbody>${linhas}</tbody></table></div>` : '<p class="text-sm text-zinc-500 p-6 border border-zinc-800 rounded-2xl text-center">Nenhum item encontrado com esses filtros.</p>'}`;
+}
+
+function invPintarAlertas() {
+  const el = $('inv-alertas');
+  if (!el || !inv) return;
+  const all = inv.itens.map((it) => ({ nome: it.nome, qtd: invSoma(it.locais, 'qtd'), custo: invSoma(it.locais, 'custo') }));
+  const crit = all.filter((x) => x.qtd > 0 && x.qtd <= inv.f.crit).sort((a, b) => a.qtd - b.qtd);
+  const zer = all.filter((x) => x.qtd <= 0);
+  const alto = [...all].sort((a, b) => b.custo - a.custo).slice(0, 5);
+  const lst = (arr, fmt, max) => (arr.length ? arr.slice(0, max).map((x) => line(x.nome, fmt(x))).join('') + (arr.length > max ? `<p class="text-[10px] text-zinc-500">+ ${arr.length - max} itens (use a busca)</p>` : '') : '<p class="text-[11px] text-zinc-500">Nenhum item nesta lista.</p>');
+  const zerTxt = zer.length ? `<p class="text-[10px] text-zinc-500 pt-2 border-t border-zinc-800">Zerados (${zer.length}): ${esc(zer.slice(0, 8).map((x) => x.nome).join(', '))}${zer.length > 8 ? '...' : ''}</p>` : '';
+  el.innerHTML = `
+    ${box(`⚠️ Atenção / Estoque Crítico (≤ ${inv.f.crit} un)`, 'fa-exclamation-triangle text-amber-400', lst(crit, (x) => `<span class="text-amber-400 font-bold">${x.qtd} un</span>`, 10) + zerTxt, 'border-amber-500/20 bg-amber-950/10')}
+    ${box('💰 Maior Capital Imobilizado', 'fa-boxes text-blue-400', lst(alto, (x) => `${x.qtd} un - ${R(x.custo)}`, 5))}`;
+}
+
+function invSetQ(v) { inv.f.q = v; invPintar(); }
+function invSetCat(i) { inv.f.cat = i < 0 ? 'Todas' : inv.cats[i]; invPintar(); }
+function invSetForn(i) { inv.f.forn = i < 0 ? 'Todos' : inv.forns[i]; invPintar(); }
+function invSetOrd(v) { inv.f.ord = v; invPintar(); }
+function invSetZ(on) { inv.f.zerados = on; invPintar(); }
+function invSetCrit(v) { inv.f.crit = Math.max(0, parseInt(v, 10) || 0); invPintar(); invPintarAlertas(); }
+
+function invCsv() {
+  const lista = invFiltrar(null);
+  const n = (v) => Number(v).toFixed(2).replace('.', ',');
+  const lin = [['Item', 'Categoria', 'Quantidade', 'Custo total', 'Retorno', 'Lucro potencial', 'Onde está']].concat(
+    lista.map((it) => [it.nome, it.cat, it.qtd, n(it.custo), n(it.retorno), n(it.retorno - it.custo), it.locs.map((l) => `${l.forn}: ${l.qtd}`).join(' | ')]));
+  const csv = '\ufeff' + lin.map((r) => r.map((x) => `"${String(x).replace(/"/g, '""')}"`).join(';')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = `estoque-${String(inv.arquivo || 'planilha').replace(/[^\w-]+/g, '_')}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
 function renderEstoque(d, f) {
+  const itens = invConstruir(d);
+  if (!itens.length) return renderEstoqueLegado(d, f); // planilha fora do formato em blocos
+  const forns = [];
+  itens.forEach((it) => it.locais.forEach((l) => { if (!forns.includes(l.forn)) forns.push(l.forn); }));
+  inv = {
+    itens, forns, cats: INV_CATS.filter((c) => itens.some((i) => i.cat === c)), arquivo: f.name,
+    f: { q: '', cat: 'Todas', forn: 'Todos', ord: 'nome', zerados: false, crit: 12 },
+  };
+  const tabs = `<div class="flex flex-wrap gap-2 items-center text-[11px] mb-6 font-bold"><span class="text-zinc-500 mr-2">Aba:</span>` +
+    (d.abas || []).map((a) => `<button onclick="openEvent(curFile, '${esc(a)}', 'estoque')" class="px-4 py-1.5 rounded-lg border transition-colors ${a === d.tab ? 'border-blue-500 text-blue-400 bg-blue-500/10' : 'border-zinc-800 text-zinc-400 hover:bg-zinc-900 hover:text-white'}">${esc(a)}</button>`).join('') + `</div>`;
+
+  const totQtd = itens.reduce((a, it) => a + invSoma(it.locais, 'qtd'), 0);
+  const totCus = itens.reduce((a, it) => a + invSoma(it.locais, 'custo'), 0);
+  const totRet = itens.reduce((a, it) => a + invSoma(it.locais, 'retorno'), 0);
+  const emEstoque = itens.filter((it) => invSoma(it.locais, 'qtd') > 0).length;
+  const zerados = itens.length - emEstoque;
+  const sel = 'bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-sm text-white outline-none focus:border-blue-500';
+
+  setTimeout(() => { invPintarAlertas(); invPintar(); }, 0);
+
+  return tabs + `
+  <div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
+    ${kpi('Itens em estoque', emEstoque, 'text-blue-400', zerados ? `${zerados} zerados` : '')}
+    ${kpi('Volume total (unidades)', totQtd, 'text-white')}
+    ${kpi('Capital imobilizado (custo)', R(totCus), 'text-red-400')}
+    ${kpi('Potencial de retorno', R(totRet), 'text-emerald-400')}
+    ${kpi('Lucro potencial', R(totRet - totCus), totRet - totCus < 0 ? 'text-red-400' : 'text-emerald-400', 'Retorno - custo')}
+  </div>
+  <div id="inv-alertas" class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8"></div>
+  <div class="mt-8 mb-3">
+    <h4 class="text-sm font-bold text-white"><i class="fas fa-search text-blue-400 mr-2"></i>Consultar itens</h4>
+    <p class="text-[11px] text-zinc-500 mt-1">Itens comprados em mais de um lugar aparecem somados, com a quantidade de cada origem na coluna "Onde está".</p>
+  </div>
+  <div class="flex flex-col md:flex-row gap-3 mb-3">
+    <div class="relative flex-1"><i class="fas fa-search absolute left-4 top-1/2 -translate-y-1/2 text-zinc-500 text-sm"></i><input id="inv-q" type="text" autocomplete="off" oninput="invSetQ(this.value)" placeholder="Buscar item (ex.: heineken, gin, gelo)..." class="w-full pl-11 pr-4 ${sel}"></div>
+    <select onchange="invSetOrd(this.value)" class="${sel}"><option value="nome">Ordenar: Nome (A-Z)</option><option value="qtdDesc">Maior quantidade</option><option value="qtdAsc">Menor quantidade</option><option value="capital">Maior capital parado</option><option value="lucro">Maior lucro potencial</option></select>
+  </div>
+  <div class="flex flex-wrap items-center gap-5 mb-5 text-[11px] text-zinc-400">
+    <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" onchange="invSetZ(this.checked)" class="accent-blue-500">Mostrar itens zerados</label>
+    <label class="flex items-center gap-2">Crítico até <input type="number" min="0" value="12" onchange="invSetCrit(this.value)" class="w-16 bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 text-white outline-none focus:border-blue-500"> un</label>
+    <button onclick="invCsv()" class="ml-auto px-3 py-1.5 rounded-lg border border-zinc-800 text-zinc-300 hover:bg-zinc-900 hover:text-white transition-colors font-bold"><i class="fas fa-download mr-2"></i>Baixar CSV</button>
+  </div>
+  <div id="inv-resultado"></div>
+  <details class="mt-10"><summary class="text-sm font-bold text-white"><i class="fas fa-table text-blue-400 mr-2"></i>Ver planilha original (grade bruta)</summary><div class="mt-4">${cleanGridHtml(d.grade)}</div></details>`;
+}
+
+function renderEstoqueLegado(d, f) {
   const tabs = `<div class="flex flex-wrap gap-2 items-center text-[11px] mb-6 font-bold"><span class="text-zinc-500 mr-2">Aba:</span>` + 
     (d.abas || []).map((a) => `<button onclick="openEvent(curFile, '${esc(a)}', 'estoque')" class="px-4 py-1.5 rounded-lg border transition-colors ${a === d.tab ? 'border-blue-500 text-blue-400 bg-blue-500/10' : 'border-zinc-800 text-zinc-400 hover:bg-zinc-900 hover:text-white'}">${esc(a)}</button>`).join('') + `</div>`;
 
