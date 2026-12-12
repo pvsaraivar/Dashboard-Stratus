@@ -524,7 +524,7 @@ function wkCalc(compraGrade, estGrade, eventos) {
   };
 }
 
-function wkRelatorio(c) {
+function wkRelatorio(c, contar) {
   const P2 = (a, b) => (b ? ((a / b) * 100).toFixed(2).replace('.', ',') + '%' : '—');
   const cor = (v) => (v < 0 ? 'text-red-400' : 'text-emerald-400');
   const sinal = (v) => (v > 0 ? '+ ' : v < 0 ? '− ' : '') + R(Math.abs(v));
@@ -533,31 +533,37 @@ function wkRelatorio(c) {
   const tab = (heads, rows, tot) => `<div class="overflow-x-auto border border-zinc-800 rounded-2xl bg-zinc-950/60"><table class="w-full text-[12px] border-collapse"><thead class="bg-zinc-900"><tr>${heads.map((h, i) => `<th class="px-4 py-3 text-[10px] uppercase tracking-wider font-bold text-teal-400 ${i ? 'text-right' : 'text-left'}">${h}</th>`).join('')}</tr></thead><tbody class="divide-y divide-zinc-800/60">${rows.map((r) => `<tr>${r.map((x, i) => `<td class="px-4 py-2.5 whitespace-nowrap ${i ? 'text-right font-mono text-zinc-300' : 'text-zinc-200'}">${x}</td>`).join('')}</tr>`).join('')}${tot ? `<tr class="bg-zinc-900/80 font-bold">${tot.map((x, i) => `<td class="px-4 py-3 whitespace-nowrap ${i ? 'text-right font-mono text-white' : 'text-white'}">${x}</td>`).join('')}</tr>` : ''}</tbody></table></div>`;
   const chip = (t) => ` <span class="ml-2 text-[9px] uppercase tracking-wider px-2 py-0.5 rounded-full border border-amber-500/40 text-amber-400">${esc(t)}</span>`;
   const sum = (arr, k) => arr.reduce((a, x) => a + x[k], 0);
+  // Estoque é capital imobilizado: só entra na conta final se o botão estiver ligado
+  const semEst = c.saldoCaixa + c.varLucro;
+  const comEst = semEst + c.sobraCompra;
+  const final = contar ? comEst : semEst;
 
   const topo = `<div class="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-zinc-800"><div class="flex items-center gap-4"><img src="${location.origin}/logo-stratus.png" alt="Stratus" class="h-10 w-auto" onerror="this.style.display='none'"><div><h2 class="text-2xl font-bold text-white">Fechamento do fim de semana</h2><p class="text-xs text-zinc-400">Bebidas e itens variados · ${esc(c.periodo || '')}</p></div></div><p class="text-[11px] text-zinc-500 md:text-right">${esc(c.eventosTxt || '')}</p></div>`;
 
-  const hero = `<div class="mt-8 rounded-3xl border border-emerald-500/30 bg-gradient-to-br from-emerald-950/40 to-zinc-900/60 p-8 text-center"><p class="text-[11px] uppercase tracking-[0.25em] text-emerald-400/80 mb-2">Resultado do fim de semana</p><p class="text-5xl font-black ${cor(c.resultado)}">${R(c.resultado)}</p><p class="text-xs text-zinc-400 mt-3">Bebidas (retorno − investido + estoque que sobrou, a custo) + lucro dos itens variados</p><div class="mt-5 flex flex-wrap justify-center gap-3 text-[11px]"><span class="px-3 py-1.5 rounded-full border border-zinc-700 text-zinc-300">Em caixa hoje, sem contar o estoque: <b class="${cor(c.caixaHoje)}">${R(c.caixaHoje)}</b></span><span class="px-3 py-1.5 rounded-full border border-zinc-700 text-zinc-300">Estoque ainda a vender: <b class="text-white">${R(c.sobraRet)}</b></span></div></div>`;
+  const hero = `<div class="mt-8 rounded-3xl border border-emerald-500/30 bg-gradient-to-br from-emerald-950/40 to-zinc-900/60 p-8 text-center"><p class="text-[11px] uppercase tracking-[0.25em] text-emerald-400/80 mb-2">Resultado do fim de semana</p><p class="text-5xl font-black ${cor(final)}">${R(final)}</p><p class="text-xs text-zinc-400 mt-3">${contar ? 'Bebidas (retorno − investido) + estoque que sobrou, contado a custo + lucro dos itens variados' : 'Bebidas (retorno − investido) + lucro dos itens variados. O estoque fica de fora: é capital imobilizado.'}</p><div class="mt-5 flex flex-wrap justify-center gap-3 text-[11px]"><span class="px-3 py-1.5 rounded-full border border-zinc-700 text-zinc-300">Capital imobilizado em estoque (custo): <b class="text-white">${R(c.sobraCompra)}</b></span><span class="px-3 py-1.5 rounded-full border border-zinc-700 text-zinc-300">${contar ? 'Sem contar o estoque' : 'Se contar o estoque a custo'}: <b class="${cor(contar ? semEst : comEst)}">${R(contar ? semEst : comEst)}</b></span></div></div>`;
 
   const barra = `<div class="mt-4"><div class="flex justify-between text-[11px] mb-1"><span class="text-zinc-400">Investimento recuperado nos eventos</span><span class="font-mono text-zinc-300">${P2(c.retorno, c.investido)}</span></div><div class="h-2 bg-zinc-800 rounded"><div class="h-full rounded bg-teal-400" style="width:${Math.max(0, Math.min(100, c.recuperado * 100))}%"></div></div></div>`;
 
   const s1 = sec('01', 'Bebidas: investido x retorno', 'Compra do fim de semana contra o que as bebidas devolveram nos eventos.',
     `<div class="grid grid-cols-2 md:grid-cols-4 gap-4">${card('Investido em bebidas', R(c.investido))}${card('Retorno dos eventos', R(c.retorno), 'text-teal-400')}${card('Saldo de caixa', R(c.saldoCaixa), cor(c.saldoCaixa), 'Antes de contar o estoque')}${card('Recuperado', P2(c.retorno, c.investido), 'text-amber-400')}</div>${barra}<div class="mt-6">${tab(['Evento', 'Data', 'Retorno de bebidas', 'Custo', 'Lucro'], c.evs.map((e) => [esc(e.nome), esc(e.data || '—'), R(e.bebRetorno), R(e.bebCusto), `<span class="${cor(e.bebLucro)}">${R(e.bebLucro)}</span>`]), ['Total', '', R(c.retorno), R(sum(c.evs, 'bebCusto')), R(sum(c.evs, 'bebLucro'))])}</div>`);
 
-  const s2 = sec('02', 'Estoque que sobrou', 'Bebida já paga que não foi consumida. Ainda vale dinheiro, mas está parada.',
-    `<div class="grid grid-cols-2 md:grid-cols-4 gap-4">${card('Sobrou desta compra (custo)', R(c.sobraCompra), 'text-white', P2(c.sobraCompra, c.investido) + ' do investido')}${card('Potencial de retorno', R(c.sobraRet), 'text-emerald-400', 'Se vender a preço de tabela')}${card('Já consumido', R(c.consumidoPorDif), 'text-white', 'Compra − sobra')}${card('Estoque de compras antigas', R(c.anterior), 'text-zinc-400', 'Fora do resultado')}</div><div class="mt-6">${tab(['Fornecedor', 'Investido', 'Sobrou (custo)', 'Consumido', '% consumido'], c.fornecedores.map((f) => [esc(f.nome) + (f.nota ? chip(f.nota) : ''), R(f.investido), R(f.sobra), R(f.consumido), P2(f.consumido, f.investido)]), ['Total', R(c.investido), R(c.sobraCompra), R(c.consumidoPorDif), P2(c.consumidoPorDif, c.investido)])}</div>`);
+  const s2 = sec('02', 'Estoque: capital imobilizado', contar ? 'Bebida já paga que não foi consumida. Neste relatório ela está contada no resultado, a preço de custo.' : 'Bebida já paga que não foi consumida. Está parada, e não entra no resultado.',
+    `<div class="grid grid-cols-2 md:grid-cols-4 gap-4">${card('Imobilizado desta compra (custo)', R(c.sobraCompra), 'text-white', P2(c.sobraCompra, c.investido) + ' do investido')}${card('Potencial de retorno', R(c.sobraRet), 'text-emerald-400', 'Se vender a preço de tabela')}${card('Já consumido', R(c.consumidoPorDif), 'text-white', 'Compra − sobra')}${card('Estoque de compras antigas', R(c.anterior), 'text-zinc-400', 'Fora do resultado')}</div><div class="mt-6">${tab(['Fornecedor', 'Investido', 'Sobrou (custo)', 'Consumido', '% consumido'], c.fornecedores.map((f) => [esc(f.nome) + (f.nota ? chip(f.nota) : ''), R(f.investido), R(f.sobra), R(f.consumido), P2(f.consumido, f.investido)]), ['Total', R(c.investido), R(c.sobraCompra), R(c.consumidoPorDif), P2(c.consumidoPorDif, c.investido)])}</div>`);
 
   const gcards = Object.entries(c.grupos).sort((a, b) => b[1] - a[1]).map(([g, v]) => card(esc(g), R(v), cor(v))).join('');
   const s3 = sec('03', 'Itens variados: onde o lucro é certo', 'Sistema, gelo, copos, frete e outros. Somados todos os eventos selecionados.',
     `<div class="grid grid-cols-2 md:grid-cols-3 gap-4 mb-6">${card('Lucro de itens variados', R(c.varLucro), 'text-emerald-400', `Retorno ${R(c.varRetorno)} · custo ${R(c.varCusto)}`)}${gcards}</div>${tab(['Item', 'Qtd', 'Custo', 'Retorno', 'Lucro'], c.varItens.map((i) => [esc(i.nome), String(i.qtd), R(i.custo), R(i.retorno), `<span class="${cor(i.lucro)}">${R(i.lucro)}</span>`]), ['Total', '', R(c.varCusto), R(c.varRetorno), R(c.varLucro)])}`);
 
+  const linhas = [
+    ['Retorno de bebidas dos eventos', sinal(c.retorno)],
+    ['Investido em bebidas', sinal(-c.investido)],
+    ['<b>Saldo de caixa de bebidas</b>', `<b class="${cor(c.saldoCaixa)}">${sinal(c.saldoCaixa)}</b>`],
+  ];
+  if (contar) linhas.push(['Estoque que sobrou (a custo)', sinal(c.sobraCompra)]);
+  linhas.push(['Lucro de itens variados', sinal(c.varLucro)]);
   const s4 = sec('04', 'Como chegamos ao resultado', '',
-    tab(['Etapa', 'Valor'], [
-      ['Retorno de bebidas dos eventos', sinal(c.retorno)],
-      ['Investido em bebidas', sinal(-c.investido)],
-      ['<b>Saldo de caixa de bebidas</b>', `<b class="${cor(c.saldoCaixa)}">${sinal(c.saldoCaixa)}</b>`],
-      ['Estoque que sobrou (a custo)', sinal(c.sobraCompra)],
-      ['Lucro de itens variados', sinal(c.varLucro)],
-    ], ['Resultado do fim de semana', `<span class="${cor(c.resultado)}">${R(c.resultado)}</span>`]));
+    tab(['Etapa', 'Valor'], linhas, ['Resultado do fim de semana', `<span class="${cor(final)}">${R(final)}</span>`]) +
+    (contar ? '' : `<p class="text-[11px] text-zinc-500 mt-3">Fora da conta: ${R(c.sobraCompra)} de estoque (capital imobilizado, a preço de custo).</p>`));
 
   const okConf = Math.abs(c.difConf) <= c.investido * 0.02;
   const msgConf = okConf ? 'A compra, a sobra de estoque e o consumo registrado nos eventos fecham entre si.'
@@ -596,7 +602,7 @@ async function openWeekend() {
   const dt = (f) => wkData(f.name) || 0;
   const compras = sheetFiles.estoque.filter((f) => /COMPRA/i.test(f.name)).sort((a, b) => dt(b) - dt(a));
   const estoques = sheetFiles.estoque.filter((f) => /ESTOQUE/i.test(f.name) && !/COMPRA/i.test(f.name)).sort((a, b) => dt(b) - dt(a));
-  wk = { mst, compras, estoques, compra: compras[0] ? compras[0].id : null, estoque: null, evs: new Set(), ultimo: '' };
+  wk = { mst, compras, estoques, compra: compras[0] ? compras[0].id : null, estoque: null, evs: new Set(), ultimo: '', c: null, contar: false };
   wkSugerir('compra');
   $('ev-body').innerHTML = '<div id="wk-sel" class="bg-zinc-900/40 border border-zinc-800 rounded-2xl p-5 space-y-5"></div><div id="wk-out"></div>';
   wkPintar();
@@ -661,13 +667,22 @@ async function wkGerar() {
     const c = wkCalc(dc.grade || [], de.grade || [], eventos);
     c.periodo = `${fileMap[wk.compra].name} → ${fileMap[wk.estoque].name}`;
     c.eventosTxt = 'Eventos: ' + eventos.map((e) => e.nome).join(' · ');
-    const corpo = wkRelatorio(c);
-    wk.ultimo = wkDocumento(corpo, 'Fechamento do fim de semana - Stratus');
-    out.innerHTML = `<div class="flex justify-end mt-6"><button onclick="wkAbrir()" class="bg-teal-500/15 border border-teal-500/40 text-teal-400 rounded-lg px-4 py-2 text-sm font-bold hover:bg-teal-500/25 transition-colors"><i class="fas fa-expand mr-2"></i>Abrir para apresentar / salvar PDF</button></div>${corpo}`;
+    wk.c = c;
+    wkRenderizar();
   } catch (e) {
     out.innerHTML = `<p class="text-red-400 text-sm p-4 bg-red-950/20 border border-red-900/50 rounded-xl mt-6">Falha ao gerar o relatório: ${esc(e.message)}</p>`;
   }
 }
+
+function wkRenderizar() {
+  if (!wk.c) return;
+  const corpo = wkRelatorio(wk.c, wk.contar);
+  wk.ultimo = wkDocumento(corpo, 'Fechamento do fim de semana - Stratus');
+  const on = wk.contar;
+  $('wk-out').innerHTML = `<div class="flex flex-wrap justify-end gap-3 mt-6"><button onclick="wkAlternar()" class="flex items-center gap-3 border ${on ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400' : 'border-zinc-700 bg-zinc-900 text-zinc-300'} rounded-lg px-4 py-2 text-sm font-bold transition-colors"><span class="relative inline-block w-9 h-5 rounded-full ${on ? 'bg-emerald-500' : 'bg-zinc-700'}"><span class="absolute top-0.5 ${on ? 'left-4' : 'left-0.5'} w-4 h-4 rounded-full bg-white transition-all"></span></span>${on ? 'Estoque contado no resultado' : 'Estoque fora do resultado'}</button><button onclick="wkAbrir()" class="bg-teal-500/15 border border-teal-500/40 text-teal-400 rounded-lg px-4 py-2 text-sm font-bold hover:bg-teal-500/25 transition-colors"><i class="fas fa-expand mr-2"></i>Abrir para apresentar / salvar PDF</button></div>${corpo}`;
+}
+
+function wkAlternar() { wk.contar = !wk.contar; wkRenderizar(); }
 
 function wkAbrir() {
   const w = window.open('', '_blank');
