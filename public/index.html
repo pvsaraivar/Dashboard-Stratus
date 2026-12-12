@@ -407,6 +407,8 @@ async function apiBest(id) {
 const wkNm = (s) => String(s ?? '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
 const wkSpin = '<div class="flex justify-center p-10"><i class="fas fa-spinner fa-spin text-teal-400 text-3xl"></i></div>';
 let wk = null;
+// Seção 05 (Conferência dos dados) oculta a pedido; mude para true para voltar a mostrar
+const WK_MOSTRAR_CONFERENCIA = false;
 
 // Lê "04/12/26", "08/12/2026" ou "05/12" dentro de qualquer texto
 function wkData(s, anoPadrao) {
@@ -572,7 +574,7 @@ function wkRelatorio(c, contar) {
   const s5 = sec('05', 'Conferência dos dados', 'Verificação interna: compra − estoque deveria ser igual ao consumo registrado nos eventos.',
     `<div class="bg-zinc-900/60 border ${okConf ? 'border-emerald-500/30' : 'border-amber-500/40'} rounded-xl p-5 text-[12px] text-zinc-300 space-y-2"><div class="flex justify-between"><span>Comprado − sobrou (consumido pela compra)</span><span class="font-mono">${R(c.consumidoPorDif)}</span></div><div class="flex justify-between"><span>Consumo registrado nos eventos (itens desta compra)</span><span class="font-mono">${R(c.custoEventosCompra)}</span></div><div class="flex justify-between border-t border-zinc-800 pt-2 font-bold"><span>Diferença</span><span class="font-mono ${okConf ? 'text-emerald-400' : 'text-amber-400'}">${R(c.difConf)}</span></div><p class="text-[11px] ${okConf ? 'text-emerald-400' : 'text-amber-400'} pt-1">${okConf ? 'Confere. ' : 'Revisar. '}${msgConf}</p></div>`);
 
-  return topo + hero + s1 + s2 + s3 + s4 + s5;
+  return topo + hero + s1 + s2 + s3 + s4 + (WK_MOSTRAR_CONFERENCIA ? s5 : '');
 }
 
 function wkDocumento(corpo, titulo) {
