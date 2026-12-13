@@ -96,13 +96,15 @@
         </div>
       </div>
 
+      <div id="pay-alert"></div>
+
       <div class="space-y-4">
         <h3 class="text-sm font-bold text-amber-400 uppercase tracking-widest flex items-center"><i class="fas fa-crown mr-2"></i>Lucro Bar Geral</h3>
         <div id="master-cards" class="grid grid-cols-1 gap-4"></div>
       </div>
 
       <div class="space-y-4">
-        <h3 class="text-sm font-bold text-emerald-400 uppercase tracking-widest flex items-center"><i class="fas fa-chart-line mr-2"></i>Fechamento para os sócios</h3>
+        <h3 class="text-sm font-bold text-emerald-400 uppercase tracking-widest flex items-center"><i class="fas fa-chart-line mr-2"></i>Fechamento do fim de semana</h3>
         <div onclick="openWeekend()" class="bg-emerald-950/20 border border-emerald-500/30 hover:border-emerald-500/60 hover:bg-emerald-500/10 transition-all rounded-2xl p-5 cursor-pointer flex justify-between items-center">
           <div><h4 class="text-base font-bold text-emerald-400">Fim de semana: bebidas, estoque e itens variados</h4><p class="text-[11px] text-emerald-500/70 mt-1">Cruza COMPRA × ESTOQUE × eventos e gera o relatório para apresentar</p></div><i class="fas fa-arrow-right text-emerald-400 text-lg"></i>
         </div>
@@ -384,7 +386,7 @@ window.renderCards = () => {
     $(cid).innerHTML = html || `<div class="py-4 text-center text-[11px] text-zinc-600 border border-zinc-800 border-dashed rounded-xl">Nenhuma planilha localizada.</div>`;
   };
   
-  build(c, 'client', 'producer-cards', 'client'); build(i, 'internal', 'stratus-cards', 'internal'); build(e, 'estoque', 'estoque-cards', 'estoque');
+  build(c, 'client', 'producer-cards', 'client'); build(i, 'internal', 'stratus-cards', 'internal'); build(e, 'estoque', 'estoque-cards', 'estoque'); if (typeof payAlert === 'function') payAlert();
 };
 
 async function api(id, tab) {
@@ -604,10 +606,11 @@ async function openWeekend() {
   const dt = (f) => wkData(f.name) || 0;
   const compras = sheetFiles.estoque.filter((f) => /COMPRA/i.test(f.name)).sort((a, b) => dt(b) - dt(a));
   const estoques = sheetFiles.estoque.filter((f) => /ESTOQUE/i.test(f.name) && !/COMPRA/i.test(f.name)).sort((a, b) => dt(b) - dt(a));
-  wk = { mst, compras, estoques, compra: compras[0] ? compras[0].id : null, estoque: null, evs: new Set(), ultimo: '', c: null, contar: false };
+  wk = { mst, compras, estoques, compra: compras[0] ? compras[0].id : null, estoque: null, evs: new Set(), ultimo: '', c: null, contar: false, grids: null, folga: 0.1, planoFiltro: 'todos' };
   wkSugerir('compra');
-  $('ev-body').innerHTML = '<div id="wk-sel" class="bg-zinc-900/40 border border-zinc-800 rounded-2xl p-5 space-y-5"></div><div id="wk-out"></div>';
+  $('ev-body').innerHTML = '<div id="wk-sel" class="bg-zinc-900/40 border border-zinc-800 rounded-2xl p-5 space-y-5"></div><div id="wk-out"></div><div id="wk-hist" class="mt-14"></div>';
   wkPintar();
+  wkHistPintar();
 }
 
 // Sugere o ESTOQUE seguinte à compra e os eventos que caem entre a compra e a contagem
@@ -669,6 +672,7 @@ async function wkGerar() {
     const c = wkCalc(dc.grade || [], de.grade || [], eventos);
     c.periodo = `${fileMap[wk.compra].name} → ${fileMap[wk.estoque].name}`;
     c.eventosTxt = 'Eventos: ' + eventos.map((e) => e.nome).join(' · ');
+    wk.grids = { compra: dc.grade || [], estoque: de.grade || [], eventos };
     wk.c = c;
     wkRenderizar();
   } catch (e) {
@@ -681,7 +685,10 @@ function wkRenderizar() {
   const corpo = wkRelatorio(wk.c, wk.contar);
   wk.ultimo = wkDocumento(corpo, 'Fechamento do fim de semana - Stratus');
   const on = wk.contar;
-  $('wk-out').innerHTML = `<div class="flex flex-wrap justify-end gap-3 mt-6"><button onclick="wkAlternar()" class="flex items-center gap-3 border ${on ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400' : 'border-zinc-700 bg-zinc-900 text-zinc-300'} rounded-lg px-4 py-2 text-sm font-bold transition-colors"><span class="relative inline-block w-9 h-5 rounded-full ${on ? 'bg-emerald-500' : 'bg-zinc-700'}"><span class="absolute top-0.5 ${on ? 'left-4' : 'left-0.5'} w-4 h-4 rounded-full bg-white transition-all"></span></span>${on ? 'Estoque contado no resultado' : 'Estoque fora do resultado'}</button><button onclick="wkAbrir()" class="bg-teal-500/15 border border-teal-500/40 text-teal-400 rounded-lg px-4 py-2 text-sm font-bold hover:bg-teal-500/25 transition-colors"><i class="fas fa-expand mr-2"></i>Abrir para apresentar / salvar PDF</button></div>${corpo}`;
+  const jaSalvo = (DB.fechamentos || []).some((x) => x.chave === `${wk.compra}|${wk.estoque}`);
+  const salvarBtn = `<button onclick="wkSalvar()" class="border ${jaSalvo ? 'border-emerald-500/40 text-emerald-400 bg-emerald-500/10' : 'border-zinc-700 text-zinc-300 bg-zinc-900 hover:text-white'} rounded-lg px-4 py-2 text-sm font-bold transition-colors"><i class="fas ${jaSalvo ? 'fa-check' : 'fa-floppy-disk'} mr-2"></i>${jaSalvo ? 'Atualizar fechamento salvo' : 'Salvar fechamento'}</button>`;
+  $('wk-out').innerHTML = `<div class="flex flex-wrap justify-end gap-3 mt-6"><button onclick="wkAlternar()" class="flex items-center gap-3 border ${on ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400' : 'border-zinc-700 bg-zinc-900 text-zinc-300'} rounded-lg px-4 py-2 text-sm font-bold transition-colors"><span class="relative inline-block w-9 h-5 rounded-full ${on ? 'bg-emerald-500' : 'bg-zinc-700'}"><span class="absolute top-0.5 ${on ? 'left-4' : 'left-0.5'} w-4 h-4 rounded-full bg-white transition-all"></span></span>${on ? 'Estoque contado no resultado' : 'Estoque fora do resultado'}</button>${salvarBtn}${csvBtn('wkCsv()')}<button onclick="wkAbrir()" class="bg-teal-500/15 border border-teal-500/40 text-teal-400 rounded-lg px-4 py-2 text-sm font-bold hover:bg-teal-500/25 transition-colors"><i class="fas fa-expand mr-2"></i>Abrir para apresentar / salvar PDF</button></div>${corpo}<div id="wk-plano" class="mt-14 pt-8 border-t border-zinc-800"></div>`;
+  wkPlanoPintar();
 }
 
 function wkAlternar() { wk.contar = !wk.contar; wkRenderizar(); }
@@ -692,6 +699,208 @@ function wkAbrir() {
   w.document.write(wk.ultimo);
   w.document.close();
 }
+
+/* ---------- HISTÓRICO DE FECHAMENTOS ---------- */
+const wkIso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+function wkSalvar() {
+  if (!wk || !wk.c || !wk.compra || !wk.estoque) return;
+  const c = wk.c;
+  const dc = wkData(fileMap[wk.compra].name);
+  DB.fechamentos ||= [];
+  const chave = `${wk.compra}|${wk.estoque}`;
+  const reg = {
+    chave, compra: fileMap[wk.compra].name, estoque: fileMap[wk.estoque].name, data: dc ? wkIso(dc) : '',
+    eventos: c.evs.map((e) => e.nome),
+    investido: c.investido, retorno: c.retorno, saldoCaixa: c.saldoCaixa, recuperado: c.recuperado,
+    sobraCompra: c.sobraCompra, sobraRet: c.sobraRet, anterior: c.anterior,
+    varLucro: c.varLucro, varRetorno: c.varRetorno, varCusto: c.varCusto, grupos: c.grupos,
+    resultadoSem: c.saldoCaixa + c.varLucro, resultadoCom: c.saldoCaixa + c.varLucro + c.sobraCompra,
+    salvoEm: new Date().toISOString(),
+  };
+  const ex = DB.fechamentos.find((x) => x.chave === chave);
+  if (ex) Object.assign(ex, reg); else DB.fechamentos.push({ id: uid(), ...reg });
+  save();
+  wkRenderizar();
+  wkHistPintar();
+}
+
+function wkHistDel(id) {
+  if (!confirm('Excluir este fechamento do histórico?')) return;
+  DB.fechamentos = (DB.fechamentos || []).filter((x) => x.id !== id);
+  save();
+  if (wk && wk.c) wkRenderizar();
+  wkHistPintar();
+}
+
+function wkHistPintar() {
+  const el = $('wk-hist');
+  if (!el) return;
+  const lista = [...(DB.fechamentos || [])].sort((a, b) => String(b.data || '').localeCompare(String(a.data || '')));
+  const cab = `<div class="flex flex-wrap items-end justify-between gap-3 mb-4"><div><div class="flex items-baseline gap-3 mb-1"><span class="text-teal-400 font-black text-sm tracking-widest">HISTÓRICO</span><h3 class="text-lg font-bold text-white">Fechamentos salvos</h3></div><p class="text-xs text-zinc-500">Compare os fins de semana: investimento recuperado, capital parado em estoque e lucro dos itens variados.</p></div>${(DB.fechamentos || []).length ? csvBtn('wkHistCsv()') : ''}</div>`;
+  if (!lista.length) { el.innerHTML = cab + '<p class="text-sm text-zinc-500 p-6 border border-zinc-800 rounded-2xl text-center">Nenhum fechamento salvo ainda. Gere um relatório e clique em "Salvar fechamento".</p>'; return; }
+  const med = (k) => lista.reduce((a, x) => a + (Number(x[k]) || 0), 0) / lista.length;
+  const melhor = [...lista].sort((a, b) => b.resultadoSem - a.resultadoSem)[0];
+  const cor = (v) => (v < 0 ? 'text-red-400' : 'text-emerald-400');
+  const pct = (v) => ((v || 0) * 100).toFixed(1).replace('.', ',') + '%';
+  const kp = (l, v, cls, sub) => `<div class="bg-zinc-900/60 border border-zinc-800 rounded-xl p-5"><p class="text-[11px] text-zinc-500 mb-1">${l}</p><p class="text-xl font-bold ${cls || 'text-white'}">${v}</p>${sub ? `<p class="text-[10px] text-zinc-500 mt-1">${sub}</p>` : ''}</div>`;
+  const linhas = lista.map((x, i) => {
+    const ant = lista[i + 1];
+    const d = ant ? (x.recuperado - ant.recuperado) * 100 : null;
+    const seta = d == null ? '' : `<span class="ml-2 text-[10px] ${d >= 0 ? 'text-emerald-400' : 'text-red-400'}">${d >= 0 ? '▲' : '▼'} ${Math.abs(d).toFixed(1).replace('.', ',')} p.p.</span>`;
+    return `<tr class="border-b border-zinc-800/60 hover:bg-zinc-900/60"><td class="px-4 py-3 text-zinc-200 whitespace-nowrap font-semibold">${esc(x.compra)}<div class="text-[10px] text-zinc-500 font-normal">${esc((x.eventos || []).join(' · '))}</div></td><td class="px-4 py-3 text-right font-mono text-zinc-300 whitespace-nowrap">${R(x.investido)}</td><td class="px-4 py-3 text-right font-mono text-zinc-300 whitespace-nowrap">${R(x.retorno)}</td><td class="px-4 py-3 text-right font-mono whitespace-nowrap"><span class="text-amber-400">${pct(x.recuperado)}</span>${seta}</td><td class="px-4 py-3 text-right font-mono text-zinc-300 whitespace-nowrap">${R(x.sobraCompra)}</td><td class="px-4 py-3 text-right font-mono whitespace-nowrap ${cor(x.varLucro)}">${R(x.varLucro)}</td><td class="px-4 py-3 text-right font-mono font-bold whitespace-nowrap ${cor(x.resultadoSem)}">${R(x.resultadoSem)}</td><td class="px-4 py-3 text-right font-mono whitespace-nowrap ${cor(x.resultadoCom)}">${R(x.resultadoCom)}</td><td class="px-4 py-3 text-right"><button onclick="wkHistDel('${x.id}')" title="Excluir" class="text-zinc-500 hover:text-red-400 p-1 transition-colors"><i class="fas fa-trash"></i></button></td></tr>`;
+  }).join('');
+  const th = ['Período', 'Investido', 'Retorno', '% recuperado', 'Capital parado (estoque)', 'Lucro variados', 'Resultado s/ estoque', 'Resultado c/ estoque', ''].map((h, i) => `<th class="px-4 py-3 text-[10px] uppercase tracking-wider font-bold text-teal-400 ${i && i < 8 ? 'text-right' : 'text-left'}">${h}</th>`).join('');
+  el.innerHTML = cab + `<div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">${kp('Fechamentos salvos', lista.length)}${kp('% recuperado (média)', pct(med('recuperado')), 'text-amber-400')}${kp('Lucro de variados (média)', R(med('varLucro')), 'text-emerald-400')}${kp('Melhor resultado s/ estoque', R(melhor.resultadoSem), cor(melhor.resultadoSem), esc(melhor.compra))}</div><div class="overflow-x-auto border border-zinc-800 rounded-2xl bg-zinc-950/60 custom-scrollbar"><table class="w-full text-[12px] border-collapse"><thead class="bg-zinc-900"><tr>${th}</tr></thead><tbody>${linhas}</tbody></table></div>`;
+}
+
+/* ---------- PLANO DE COMPRA DO PRÓXIMO FIM DE SEMANA ---------- */
+// Padroniza nomes que mudam entre planilhas (WHISKY, 2LT/2 LITROS, TRAD/TRADICIONAL)
+const wkChave = (n) => wkNm(n).replace(/\bWHISK(?:Y|EY)?\b/g, ' ').replace(/\b2 ?(?:LITROS|LTS?|L)\b/g, '2LT').replace(/\bTRADICIONAL\b/g, 'TRAD').replace(/\s+/g, ' ').trim();
+
+function wkPlano(g, folga) {
+  const it = {};
+  const novo = (nome, extra) => ({ nome: String(nome).trim(), comprado: 0, custoC: 0, sobraF: 0, anterior: 0, custoS: 0, vendido: 0, extra: !!extra });
+  const get = (nome) => (it[wkChave(nome)] ||= novo(nome));
+  wkSecoes(g.compra).filter((s) => s.tipo === 'forn').forEach((s) => s.itens.forEach((i) => { const x = get(i.nome); x.comprado += i.qtd; x.custoC += i.custo; }));
+  wkSecoes(g.estoque).filter((s) => s.tipo !== 'variados').forEach((s) => s.itens.forEach((i) => {
+    const x = get(i.nome);
+    if (s.tipo === 'forn') x.sobraF += i.qtd; else x.anterior += i.qtd;
+    x.custoS += i.custo;
+  }));
+  const chaves = Object.keys(it);
+  const toks = (k) => new Set(k.split(' ').filter(Boolean));
+  const acha = (k) => {
+    if (it[k]) return k;
+    const t = toks(k);
+    const c = chaves.filter((o) => { const u = toks(o); return [...t].every((x) => u.has(x)) || [...u].every((x) => t.has(x)); });
+    return c.length === 1 ? c[0] : null;
+  };
+  g.eventos.forEach((e) => wkSecoes(e.grade).filter((s) => s.tipo !== 'variados').forEach((s) => s.itens.forEach((i) => {
+    if (i.qtd <= 0) return;
+    const k = wkChave(i.nome);
+    const m = acha(k);
+    if (m) it[m].vendido += i.qtd; else { (it[k] ||= novo(i.nome, true)).vendido += i.qtd; }
+  })));
+  const rows = Object.values(it).map((x) => {
+    const atual = x.sobraF + x.anterior;
+    const giro = x.comprado > 0 ? Math.max(0, x.comprado - x.sobraF) / x.comprado : null;
+    const cu = x.comprado > 0 ? x.custoC / x.comprado : (atual > 0 ? x.custoS / atual : 0);
+    const sug = Math.max(0, Math.ceil(x.vendido * (1 + folga)) - atual);
+    let sit = 'cobre';
+    if (sug > 0) sit = 'comprar';
+    else if ((giro != null && giro < 0.5 && x.sobraF > 0) || (x.vendido === 0 && atual > 0)) sit = 'parado';
+    return { ...x, atual, giro, cu, sug, custoSug: sug * cu, sit, parado: sit === 'parado' ? x.custoS : 0 };
+  }).filter((x) => x.comprado > 0 || x.vendido > 0 || x.atual > 0);
+  return rows;
+}
+
+function wkPlanoPintar() {
+  const el = $('wk-plano');
+  if (!el || !wk || !wk.grids) return;
+  const folga = wk.folga;
+  const rows = wkPlano(wk.grids, folga);
+  const fil = wk.planoFiltro || 'todos';
+  const vis = wkPlanoVis(rows, fil);
+  const nComprar = rows.filter((x) => x.sit === 'comprar').length;
+  const nParado = rows.filter((x) => x.sit === 'parado').length;
+  const capParado = rows.reduce((a, x) => a + x.parado, 0);
+  const estCompra = rows.reduce((a, x) => a + x.custoSug, 0);
+  const extras = rows.filter((x) => x.extra);
+  const kp = (l, v, cls, sub) => `<div class="bg-zinc-900/60 border border-zinc-800 rounded-xl p-5"><p class="text-[11px] text-zinc-500 mb-1">${l}</p><p class="text-xl font-bold ${cls || 'text-white'}">${v}</p>${sub ? `<p class="text-[10px] text-zinc-500 mt-1">${sub}</p>` : ''}</div>`;
+  const chip = (rot, v, n) => `<button onclick="wkPlanoFiltro('${v}')" class="px-3 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${fil === v ? 'border-teal-500 text-teal-400 bg-teal-500/10' : 'border-zinc-800 text-zinc-400 hover:bg-zinc-900 hover:text-white'}">${rot} <span class="text-zinc-500 font-mono">${n}</span></button>`;
+  const tag = { comprar: ['Comprar', 'border-emerald-500/40 text-emerald-400'], parado: ['Parado, não recomprar', 'border-red-500/40 text-red-400'], cobre: ['Estoque cobre', 'border-zinc-600 text-zinc-400'] };
+  const linhas = vis.map((x) => `<tr class="border-b border-zinc-800/60 hover:bg-zinc-900/60"><td class="px-4 py-3 text-zinc-200 font-semibold whitespace-nowrap">${esc(x.nome)}${x.extra ? ' <span class="text-[9px] text-amber-400 uppercase">sem correspondência na compra</span>' : ''}</td><td class="px-4 py-3 text-right font-mono text-zinc-300">${x.comprado}</td><td class="px-4 py-3 text-right font-mono text-zinc-300">${x.vendido}</td><td class="px-4 py-3 text-right font-mono text-white">${x.atual}</td><td class="px-4 py-3 text-right font-mono ${x.giro == null ? 'text-zinc-600' : x.giro < 0.5 ? 'text-red-400' : 'text-zinc-300'}">${x.giro == null ? '-' : (x.giro * 100).toFixed(1).replace('.', ',') + '%'}</td><td class="px-4 py-3 text-right font-mono font-bold ${x.sug ? 'text-emerald-400' : 'text-zinc-600'}">${x.sug}</td><td class="px-4 py-3 text-right font-mono text-zinc-400 whitespace-nowrap">${x.sug ? (x.cu ? R(x.custoSug) : 'sem custo') : '-'}</td><td class="px-4 py-3"><span class="inline-block px-2 py-0.5 rounded-full border text-[10px] whitespace-nowrap ${tag[x.sit][1]}">${tag[x.sit][0]}</span></td></tr>`).join('');
+  const th = ['Item', 'Comprado', 'Vendido', 'Estoque atual', 'Giro da compra', 'Sugestão de compra', 'Custo estimado', 'Situação'].map((h, i) => `<th class="px-4 py-3 text-[10px] uppercase tracking-wider font-bold text-teal-400 ${i && i < 7 ? 'text-right' : 'text-left'}">${h}</th>`).join('');
+  el.innerHTML = `
+    <div class="flex items-baseline gap-3 mb-1"><span class="text-teal-400 font-black text-sm tracking-widest">PLANO</span><h3 class="text-lg font-bold text-white">Plano de compra do próximo fim de semana</h3><span class="text-[10px] text-zinc-500 uppercase tracking-wider">uso interno</span></div>
+    <p class="text-xs text-zinc-500 mb-4">Sugestão = vendido nos eventos + folga − estoque atual. Giro = parte da compra que já saiu do estoque.</p>
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-5">
+      ${kp('Itens a comprar', nComprar, 'text-emerald-400')}
+      ${kp('Estimativa da compra', R(estCompra), 'text-white', 'Pelo custo da última compra; itens sem custo ficam fora')}
+      ${kp('Itens parados', nParado, 'text-red-400', 'Giro abaixo de 50% ou sem venda')}
+      ${kp('Capital parado nesses itens', R(capParado), 'text-red-400')}
+    </div>
+    <div class="flex flex-wrap items-center gap-3 mb-4">
+      ${chip('Todos', 'todos', rows.length)}${chip('Comprar', 'comprar', nComprar)}${chip('Parados', 'parado', nParado)}${chip('Estoque cobre', 'cobre', rows.length - nComprar - nParado)}
+      <span class="ml-auto">${csvBtn('wkPlanoCsv()')}</span><label class="flex items-center gap-2 text-[11px] text-zinc-400">Folga de segurança <input type="number" min="0" max="100" value="${Math.round(folga * 100)}" onchange="wkPlanoFolga(this.value)" class="w-16 bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 text-white outline-none focus:border-teal-500"> %</label>
+    </div>
+    ${vis.length ? `<div class="overflow-x-auto border border-zinc-800 rounded-2xl bg-zinc-950/60 custom-scrollbar"><table class="w-full text-[12px] border-collapse"><thead class="bg-zinc-900"><tr>${th}</tr></thead><tbody>${linhas}</tbody></table></div>` : '<p class="text-sm text-zinc-500 p-6 border border-zinc-800 rounded-2xl text-center">Nenhum item nessa situação.</p>'}
+    ${extras.length ? `<p class="text-[11px] text-amber-400 mt-4">Vendidos nos eventos sem correspondência na COMPRA/ESTOQUE (confira se o nome é o mesmo nas planilhas): ${esc(extras.map((x) => x.nome).join(', '))}</p>` : ''}
+    <p class="text-[10px] text-zinc-500 mt-3">Considera só bebidas. Itens variados (gelo, copos, canudos) não entram. As quantidades estão em unidades, sem arredondar para fardo.</p>`;
+}
+
+function wkPlanoFiltro(v) { wk.planoFiltro = v; wkPlanoPintar(); }
+function wkPlanoFolga(v) { wk.folga = Math.min(1, Math.max(0, (parseFloat(v) || 0) / 100)); wkPlanoPintar(); }
+
+/* ---------- EXPORTAÇÃO EM CSV (abre direto no Excel) ---------- */
+const csvNum = (v) => (Number(v) || 0).toFixed(2).replace('.', ',');
+const csvPct = (v) => ((Number(v) || 0) * 100).toFixed(2).replace('.', ',') + '%';
+const csvBtn = (fn) => `<button onclick="${fn}" class="px-3 py-1.5 rounded-lg border border-zinc-800 text-zinc-300 hover:bg-zinc-900 hover:text-white transition-colors text-[11px] font-bold"><i class="fas fa-download mr-2"></i>Baixar CSV</button>`;
+
+function csvBaixar(nome, linhas) {
+  const csv = '\ufeff' + linhas.map((r) => r.map((x) => `"${String(x ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = String(nome).replace(/[^\w.-]+/g, '_') + '.csv';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function wkPlanoVis(rows, fil) {
+  const ord = { comprar: 0, parado: 1, cobre: 2 };
+  return rows.filter((x) => fil === 'todos' || x.sit === fil).sort((a, b) => ord[a.sit] - ord[b.sit] || (a.sit === 'comprar' ? b.custoSug - a.custoSug : a.sit === 'parado' ? b.parado - a.parado : a.nome.localeCompare(b.nome, 'pt-BR')));
+}
+
+function wkCsv() {
+  const c = wk && wk.c;
+  if (!c) return;
+  const semEst = c.saldoCaixa + c.varLucro;
+  const comEst = semEst + c.sobraCompra;
+  const L = [
+    ['Fechamento do fim de semana - Stratus'], ['Período', c.periodo], [c.eventosTxt], [],
+    ['RESUMO', 'Valor (R$)'],
+    ['Investido em bebidas', csvNum(c.investido)],
+    ['Retorno de bebidas dos eventos', csvNum(c.retorno)],
+    ['Saldo de caixa de bebidas', csvNum(c.saldoCaixa)],
+    ['% recuperado', csvPct(c.recuperado)],
+    ['Estoque que sobrou (custo)', csvNum(c.sobraCompra)],
+    ['Potencial de retorno do estoque', csvNum(c.sobraRet)],
+    ['Estoque de compras antigas (custo, fora do resultado)', csvNum(c.anterior)],
+    ['Lucro de itens variados', csvNum(c.varLucro)],
+    ['Resultado sem contar o estoque', csvNum(semEst)],
+    ['Resultado contando o estoque a custo', csvNum(comEst)],
+    ['Resultado exibido no relatório', csvNum(wk.contar ? comEst : semEst)],
+    [], ['POR EVENTO'], ['Evento', 'Data', 'Retorno de bebidas', 'Custo de bebidas', 'Lucro de bebidas', 'Lucro de variados'],
+    ...c.evs.map((e) => [e.nome, e.data || '', csvNum(e.bebRetorno), csvNum(e.bebCusto), csvNum(e.bebLucro), csvNum(e.varLucro)]),
+    [], ['POR FORNECEDOR'], ['Fornecedor', 'Observação', 'Investido', 'Sobrou (custo)', 'Consumido', '% consumido'],
+    ...c.fornecedores.map((f) => [f.nome, f.nota || '', csvNum(f.investido), csvNum(f.sobra), csvNum(f.consumido), csvPct(f.pct)]),
+    [], ['ITENS VARIADOS'], ['Item', 'Qtd', 'Custo', 'Retorno', 'Lucro'],
+    ...c.varItens.map((i) => [i.nome, i.qtd, csvNum(i.custo), csvNum(i.retorno), csvNum(i.lucro)]),
+  ];
+  csvBaixar('fechamento-' + (fileMap[wk.compra] ? fileMap[wk.compra].name : 'fim-de-semana'), L);
+}
+
+function wkHistCsv() {
+  const lista = [...(DB.fechamentos || [])].sort((a, b) => String(b.data || '').localeCompare(String(a.data || '')));
+  csvBaixar('historico-de-fechamentos', [
+    ['COMPRA', 'ESTOQUE', 'Eventos', 'Investido', 'Retorno', '% recuperado', 'Capital parado (estoque)', 'Lucro de variados', 'Resultado sem estoque', 'Resultado com estoque'],
+    ...lista.map((x) => [x.compra, x.estoque, (x.eventos || []).join(' | '), csvNum(x.investido), csvNum(x.retorno), csvPct(x.recuperado), csvNum(x.sobraCompra), csvNum(x.varLucro), csvNum(x.resultadoSem), csvNum(x.resultadoCom)]),
+  ]);
+}
+
+function wkPlanoCsv() {
+  if (!wk || !wk.grids) return;
+  const vis = wkPlanoVis(wkPlano(wk.grids, wk.folga), wk.planoFiltro || 'todos');
+  const sit = { comprar: 'Comprar', parado: 'Parado, não recomprar', cobre: 'Estoque cobre' };
+  csvBaixar('plano-de-compra', [
+    ['Item', 'Comprado', 'Vendido', 'Estoque atual', 'Giro da compra', 'Sugestão de compra', 'Custo unitário', 'Custo estimado', 'Situação'],
+    ...vis.map((x) => [x.nome, x.comprado, x.vendido, x.atual, x.giro == null ? '' : csvPct(x.giro), x.sug, csvNum(x.cu), csvNum(x.custoSug), sit[x.sit]]),
+  ]);
+}
+
 
 async function apiInternal(id) {
   const first = await api(id);
@@ -1778,6 +1987,142 @@ window.saveComp = async (e) => {
 window.editComp = (id) => { const c = DB.finComprovantes.find(x => x.id === id); if (!c) return; $('comp-id').value = c.id; $('comp-nome').value = c.nome; $('comp-cat').value = c.categoria; $('comp-val').value = c.valor; $('comp-data').value = c.data; $('comp-nome').focus(); };
 window.resetCompForm = () => { $('form-comp').reset(); $('comp-id').value = ''; };
 window.viewComp = (id) => { const c = DB.finComprovantes.find(x => x.id === id); if (!c || !c.arquivo) return; const ct = $('comp-modal-content'); if (c.arquivo.startsWith('data:application/pdf')) { ct.innerHTML = `<iframe src="${c.arquivo}" class="w-full h-full border-none"></iframe>`; } else { ct.innerHTML = `<img src="${c.arquivo}" class="max-w-full max-h-full object-contain p-2">`; } $('comp-modal-title').textContent = c.nome; $('comp-modal').classList.remove('hidden'); $('comp-modal').classList.add('flex'); };
+
+/* ---------- CONTAS A PAGAR (FINANCEIRO) ---------- */
+let finTab = 'pastas';
+let pgSincronizado = false, pgSyncando = false, pgMsg = '';
+
+const pgHoje = () => wkIso(new Date());
+const pgDias = (iso) => Math.round((new Date(iso + 'T00:00:00') - new Date(pgHoje() + 'T00:00:00')) / 86400000);
+function pgStatus(c) {
+  if (c.pago) return ['Pago', 'border-emerald-500/40 text-emerald-400'];
+  const d = pgDias(c.venc);
+  if (d < 0) return [`Atrasado há ${-d} dia${d === -1 ? '' : 's'}`, 'border-red-500/40 text-red-400'];
+  if (d === 0) return ['Vence hoje', 'border-amber-500/50 text-amber-400'];
+  if (d <= 7) return [`Vence em ${d} dia${d === 1 ? '' : 's'}`, 'border-amber-500/40 text-amber-400'];
+  return [`Em ${d} dias`, 'border-zinc-600 text-zinc-400'];
+}
+
+// Lê, nas planilhas COMPRA mais recentes, os blocos com "PAGAMENTO dd/mm" no título
+async function pgSync(silencioso) {
+  if (pgSyncando) return;
+  pgSyncando = true;
+  pgMsg = silencioso ? '' : 'Lendo as planilhas de COMPRA...';
+  if (!silencioso) render();
+  let novos = 0, lidas = 0;
+  try {
+    if (!sheetFiles.estoque.length) await loadFiles();
+    const compras = sheetFiles.estoque.filter((f) => /COMPRA/i.test(f.name)).sort((a, b) => (wkData(b.name) || 0) - (wkData(a.name) || 0)).slice(0, 4);
+    DB.contasPagar ||= [];
+    await Promise.all(compras.map(async (f) => {
+      const d = await apiInternal(f.id);
+      if (d.error) return;
+      lidas++;
+      const dc = wkData(f.name);
+      wkSecoes(d.grade).filter((s) => s.tipo === 'forn').forEach((s) => {
+        const m = s.nota.match(/PAGAMENTO\s*(?:EM|DIA|:)?\s*(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)/i);
+        if (!m || !(s.custo > 0)) return;
+        let dv = wkData(m[1], dc ? dc.getFullYear() : undefined);
+        if (!dv) return;
+        if (dc && dv < new Date(dc.getTime() - 7 * 86400000)) dv = new Date(dv.getFullYear() + 1, dv.getMonth(), dv.getDate());
+        const chave = `${f.id}|${wkNm(s.nome)}`;
+        const ex = DB.contasPagar.find((x) => x.chave === chave);
+        if (ex) { if (!ex.pago) { ex.valor = s.custo; ex.venc = wkIso(dv); } }
+        else { DB.contasPagar.push({ id: uid(), chave, fornecedor: s.nome, desc: 'Compra de bebidas', valor: s.custo, venc: wkIso(dv), pago: false, origem: f.name }); novos++; }
+      });
+    }));
+    if (novos) save();
+    pgMsg = silencioso ? '' : `${lidas} planilha(s) de COMPRA lidas. ${novos ? novos + ' conta(s) nova(s) importada(s).' : 'Nenhuma conta nova.'}`;
+  } catch (e) {
+    pgMsg = 'Não consegui ler as planilhas: ' + e.message;
+  }
+  pgSyncando = false;
+  if (cur === 'fin') render();
+  payAlert();
+}
+
+window.pgPagar = (id) => { const c = (DB.contasPagar || []).find((x) => x.id === id); if (c) { c.pago = true; c.pagoEm = pgHoje(); save(); render(); payAlert(); } };
+window.pgReabrir = (id) => { const c = (DB.contasPagar || []).find((x) => x.id === id); if (c) { c.pago = false; c.pagoEm = ''; save(); render(); payAlert(); } };
+window.pgExcluir = (id) => { if (!confirm('Excluir esta conta?')) return; DB.contasPagar = (DB.contasPagar || []).filter((x) => x.id !== id); save(); render(); payAlert(); };
+window.pgAdd = (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  (DB.contasPagar ||= []).push({ id: uid(), fornecedor: String(f.get('fornecedor')).trim(), desc: String(f.get('desc') || '').trim(), valor: parseFloat(f.get('valor')) || 0, venc: f.get('venc'), pago: false, origem: 'Manual' });
+  save(); render(); payAlert();
+};
+
+function pgHtml() {
+  const lista = DB.contasPagar || [];
+  const abertas = lista.filter((c) => !c.pago).sort((a, b) => String(a.venc).localeCompare(String(b.venc)));
+  const pagas = lista.filter((c) => c.pago).sort((a, b) => String(b.pagoEm || '').localeCompare(String(a.pagoEm || ''))).slice(0, 10);
+  const soma = (arr) => arr.reduce((t, c) => t + (Number(c.valor) || 0), 0);
+  const atras = abertas.filter((c) => pgDias(c.venc) < 0);
+  const hoje = abertas.filter((c) => pgDias(c.venc) === 0);
+  const prox = abertas.filter((c) => { const d = pgDias(c.venc); return d > 0 && d <= 7; });
+  const kp = (l, v, cls, sub) => `<div class="bg-zinc-900/60 border border-zinc-800 rounded-xl p-5"><p class="text-[11px] text-zinc-500 mb-1">${l}</p><h3 class="text-xl font-bold ${cls}">${v}</h3><p class="text-[10px] text-zinc-500 mt-1">${sub}</p></div>`;
+  const linha = (c) => {
+    const [txt, cls] = pgStatus(c);
+    const acao = c.pago
+      ? `<button onclick="pgReabrir('${c.id}')" class="text-[11px] text-zinc-400 hover:text-white font-bold mr-3">Reabrir</button>`
+      : `<button onclick="pgPagar('${c.id}')" class="px-3 py-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 text-emerald-400 text-[11px] font-bold hover:bg-emerald-500/20 transition-colors mr-3">Marcar como pago</button>`;
+    return `<tr class="border-b border-zinc-800/60 hover:bg-zinc-900/60"><td class="px-4 py-3 font-mono text-zinc-300 whitespace-nowrap">${fd(c.venc)}</td><td class="px-4 py-3 text-zinc-200 font-semibold">${esc(c.fornecedor)}<div class="text-[10px] text-zinc-500 font-normal">${esc(c.desc || '')}${c.origem ? (c.desc ? ' · ' : '') + esc(c.origem) : ''}</div></td><td class="px-4 py-3 text-right font-mono text-white whitespace-nowrap">${R(c.valor)}</td><td class="px-4 py-3"><span class="inline-block px-2 py-0.5 rounded-full border text-[10px] whitespace-nowrap ${cls}">${txt}</span></td><td class="px-4 py-3 text-right whitespace-nowrap">${acao}<button onclick="pgExcluir('${c.id}')" title="Excluir" class="text-zinc-500 hover:text-red-400 p-1 transition-colors"><i class="fas fa-trash"></i></button></td></tr>`;
+  };
+  const th = (cols) => cols.map((h, i) => `<th class="px-4 py-3 text-[10px] uppercase tracking-wider font-bold text-teal-400 ${i === 2 ? 'text-right' : 'text-left'}">${h}</th>`).join('');
+  const tabela = (arr, vazio) => (arr.length ? `<div class="overflow-x-auto border border-zinc-800 rounded-2xl bg-zinc-950/60 custom-scrollbar"><table class="w-full text-[12px] border-collapse"><thead class="bg-zinc-900"><tr>${th(['Vencimento', 'Fornecedor', 'Valor', 'Situação', ''])}</tr></thead><tbody>${arr.map(linha).join('')}</tbody></table></div>` : `<p class="text-sm text-zinc-500 p-6 border border-zinc-800 rounded-2xl text-center">${vazio}</p>`);
+  return `
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mt-4 mb-6">
+      ${kp('Atrasadas', R(soma(atras)), atras.length ? 'text-red-400' : 'text-zinc-500', `${atras.length} conta(s)`)}
+      ${kp('Vencem hoje', R(soma(hoje)), hoje.length ? 'text-amber-400' : 'text-zinc-500', `${hoje.length} conta(s)`)}
+      ${kp('Próximos 7 dias', R(soma(prox)), prox.length ? 'text-amber-400' : 'text-zinc-500', `${prox.length} conta(s)`)}
+      ${kp('Total em aberto', R(soma(abertas)), 'text-white', `${abertas.length} conta(s)`)}
+    </div>
+    <div class="flex flex-wrap items-center gap-3 mb-4">
+      <button onclick="pgSync()" ${pgSyncando ? 'disabled' : ''} class="px-4 py-2 rounded-lg border border-teal-500/40 bg-teal-500/10 text-teal-400 text-sm font-bold hover:bg-teal-500/20 transition-colors"><i class="fas ${pgSyncando ? 'fa-spinner fa-spin' : 'fa-rotate'} mr-2"></i>Atualizar pelas planilhas de COMPRA</button>
+      <span class="md:order-last md:ml-auto">${csvBtn('pgCsv()')}</span><p class="text-[11px] text-zinc-500">${esc(pgMsg) || 'Lê os blocos com "PAGAMENTO dd/mm" no título (ex.: APP AMBEV - PAGAMENTO 10/12).'}</p>
+    </div>
+    ${tabela(abertas, 'Nenhuma conta em aberto.')}
+    <form onsubmit="pgAdd(event)" class="bg-zinc-900/60 border border-zinc-800 rounded-2xl p-5 grid grid-cols-1 md:grid-cols-5 gap-3 items-end mt-6">
+      <label class="text-[11px] text-zinc-500 space-y-1 block md:col-span-2"><span>Fornecedor</span><input required name="fornecedor" class="${inp}"></label>
+      <label class="text-[11px] text-zinc-500 space-y-1 block"><span>Valor (R$)</span><input required name="valor" type="number" step="0.01" min="0" class="${inp}"></label>
+      <label class="text-[11px] text-zinc-500 space-y-1 block"><span>Vencimento</span><input required name="venc" type="date" class="${inp}"></label>
+      <button type="submit" class="bg-teal-500/15 border border-teal-500/40 text-teal-400 rounded-lg px-4 py-2 text-sm font-bold hover:bg-teal-500/25 transition-colors"><i class="fas fa-plus mr-2"></i>Adicionar conta</button>
+    </form>
+    ${pagas.length ? `<div class="mt-8"><h4 class="text-sm font-bold text-white mb-3"><i class="fas fa-check text-emerald-400 mr-2"></i>Pagas recentemente</h4>${tabela(pagas, '')}</div>` : ''}`;
+}
+
+// Aba "Contas a pagar" dentro do módulo Financeiro (as pastas de cliente continuam como estavam)
+const _finOriginal = MODS.fin;
+MODS.fin = () => {
+  if (activeFinClient || activeFinEvent) return _finOriginal();
+  const aba = (id, rot, icone) => `<button onclick="finTab='${id}'; render();" class="px-4 py-2 rounded-lg border text-sm font-bold transition-colors ${finTab === id ? 'border-teal-500 text-teal-400 bg-teal-500/10' : 'border-zinc-800 text-zinc-400 hover:bg-zinc-900 hover:text-white'}"><i class="fas ${icone} mr-2"></i>${rot}</button>`;
+  const tabs = `<div class="flex flex-wrap gap-2 mt-4">${aba('pastas', 'Pastas de clientes', 'fa-folder-open')}${aba('pagar', 'Contas a pagar', 'fa-calendar-check')}</div>`;
+  if (finTab === 'pagar') {
+    if (!pgSincronizado) { pgSincronizado = true; pgSync(true); }
+    return head('Painel Financeiro', 'Contas a pagar e pastas de clientes.') + tabs + pgHtml();
+  }
+  return _finOriginal().replace('</p></div>', '</p></div>' + tabs);
+};
+
+// Aviso na tela Operação de Bar
+function payAlert() {
+  const el = $('pay-alert');
+  if (!el) return;
+  const ab = (DB.contasPagar || []).filter((c) => !c.pago && c.venc && pgDias(c.venc) <= 3);
+  if (!ab.length) { el.innerHTML = ''; return; }
+  const atr = ab.filter((c) => pgDias(c.venc) < 0).length;
+  const tot = ab.reduce((t, c) => t + (Number(c.valor) || 0), 0);
+  const prim = ab.sort((a, b) => a.venc.localeCompare(b.venc))[0];
+  el.innerHTML = `<div onclick="finTab='pagar'; go('fin');" class="cursor-pointer bg-amber-950/20 border border-amber-500/40 hover:border-amber-500/70 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 transition-colors"><div class="text-sm text-amber-300"><i class="fas fa-bell mr-2"></i><b>${ab.length} conta(s) a pagar</b>${atr ? ` (${atr} atrasada${atr > 1 ? 's' : ''})` : ''}: ${R(tot)}. Próxima: ${esc(prim.fornecedor)}, ${fd(prim.venc)}.</div><span class="text-[11px] font-bold text-amber-400">Abrir no Financeiro <i class="fas fa-arrow-right ml-1"></i></span></div>`;
+}
+
+
+function pgCsv() {
+  const lista = [...(DB.contasPagar || [])].sort((a, b) => Number(a.pago) - Number(b.pago) || String(a.venc).localeCompare(String(b.venc)));
+  csvBaixar('contas-a-pagar', [
+    ['Vencimento', 'Fornecedor', 'Descrição', 'Origem', 'Valor', 'Situação', 'Pago em'],
+    ...lista.map((c) => [fd(c.venc), c.fornecedor, c.desc || '', c.origem || '', csvNum(c.valor), pgStatus(c)[0], c.pagoEm ? fd(c.pagoEm) : '']),
+  ]);
+}
 
 const mv = $('mod-view');
 mv.addEventListener('submit', async (e) => {
